@@ -13,7 +13,15 @@
 // role 和 action 名是 omp 自己的，不在 TSP 规范里：omp 改名这条规则就失效，所以判断集中在这里。
 import { isRecord } from "../type-guards.ts";
 import { COMPOSER_ROLE } from "./composer-state.ts";
-import { findNode, liveSurfaces, nodeRole, type DocNode, type TspDocument } from "./document.ts";
+import {
+  findNode,
+  liveSurfaces,
+  nodeRole,
+  treeNodes,
+  type DocNode,
+  type DocSurface,
+  type TspDocument,
+} from "./document.ts";
 import { deriveTaskStatus } from "./task-status.ts";
 
 /** 主进程为"在等用户"合成的门（TaskState.dialogs）的 id：审批和提问分开，输入框按它区分；`tsp-modal` 是 omp 的模态弹窗（`omp.overlay.hook-*` 等，task-status.ts）。 */
@@ -21,19 +29,52 @@ export const TSP_ASK_DIALOG_ID = "tsp-ask";
 export const TSP_APPROVAL_DIALOG_ID = "tsp-approval";
 export const TSP_MODAL_DIALOG_ID = "tsp-modal";
 
+/** 审批卡的根节点 role：omp 18 的 `omp.editor.ask.approval` 和 omp 19.8 的 `omp.approval`。 */
+const APPROVAL_GATE_ROLE = "omp.editor.ask.approval";
+const APPROVAL_ROOT_ROLE = "omp.approval";
+
 /** 审批卡按钮（role `omp.btn`）的 click 动作名。 */
 export const GATE_ACTION_DETAILS = "expand";
 export const GATE_ACTION_DENY = "deny";
 export const GATE_ACTION_APPROVE = "approve";
 
+function isApprovalGateRole(role: string | null): boolean {
+  return role === APPROVAL_GATE_ROLE || role === APPROVAL_ROOT_ROLE;
+}
+
+/** 按钮所在的审批卡根节点（沿 parent 往上找）；不在审批卡里为 null。 */
+function approvalGateOf(surface: DocSurface, node: DocNode): DocNode | null {
+  let current: DocNode | undefined = node;
+  while (current !== undefined) {
+    if (isApprovalGateRole(nodeRole(current))) return current;
+    current = current.parent === null ? undefined : surface.nodes.get(current.parent);
+  }
+  return null;
+}
+
+/** 审批卡的选项列表里有没有和按钮重复的那一项（旧/终端布局的 `once` / `deny`；原生布局的选项列表只有额外作用域）。 */
+function hasApprovalChoice(surface: DocSurface, gate: DocNode, action: string): boolean {
+  const name = action === GATE_ACTION_APPROVE ? "once" : "deny";
+  for (const item of treeNodes(surface, gate.id)) {
+    if (nodeRole(item) !== "omp.approval.choice") continue;
+    if (item.id === name || item.id.endsWith(`/${name}`)) return true;
+  }
+  return false;
+}
+
 /**
- * 审批卡底栏的 Deny / Approve 按钮和上面选项列表里的 Approve / Deny 是同一件事，studio 不画这两个按钮（2026-10-22 仓库所有者：
+ * 审批卡底栏的 Deny / Approve 按钮和上面选项列表里的 Approve / Deny 是同一件事时，studio 不画这两个按钮（2026-10-22 仓库所有者：
  * "右下角怎么是单独的"）；Details 照画（放到标题那一行）。节点仍在文档里，Ctrl+Enter 批准照样找得到它（findGateButton）。
+ * omp 19.8 原生布局把 once / deny 从选项列表移到了按钮上（选项列表只剩额外作用域），这时按钮是唯一入口，必须照画。
  */
-export function isApprovalDuplicateButton(node: DocNode): boolean {
+export function isApprovalDuplicateButton(node: DocNode, surface: DocSurface | null): boolean {
   if (nodeRole(node) !== BUTTON_ROLE || !isRecord(node.p.actions)) return false;
   const click = node.p.actions.click;
-  return click === GATE_ACTION_APPROVE || click === GATE_ACTION_DENY;
+  if (click !== GATE_ACTION_APPROVE && click !== GATE_ACTION_DENY) return false;
+  if (surface === null) return false;
+  const gate = approvalGateOf(surface, node);
+  if (gate === null) return false;
+  return hasApprovalChoice(surface, gate, click);
 }
 
 /**
@@ -102,11 +143,11 @@ export function findMessageTarget(doc: TspDocument): TspMessageTarget {
   return { kind: "pending" };
 }
 
-/** 审批/提问卡上点击动作为 `act` 的按钮（给 `action` 事件用）；没有门或没有这个按钮为 null。 */
+/** 审批卡上点击动作为 `act` 的按钮（给 `action` 事件用）；没有审批卡或没有这个按钮为 null。 */
 export function findGateButton(doc: TspDocument, act: string): { sf: string; id: string } | null {
   for (const surface of liveSurfaces(doc)) {
     if (!surface.nodes.has("dock")) continue;
-    const gate = findNode(surface, (node) => nodeRole(node)?.startsWith("omp.editor.ask") === true, "dock");
+    const gate = findNode(surface, (node) => isApprovalGateRole(nodeRole(node)), "dock");
     if (!gate) continue;
     const button = findNode(
       surface,

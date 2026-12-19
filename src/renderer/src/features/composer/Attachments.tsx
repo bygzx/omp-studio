@@ -91,8 +91,24 @@ export function Attachments({ images, files, pastes, onRemove, onExpand }: Attac
       {files.map((file, index) => {
         const n = index + 1;
         const shown = displayNumber({ images, files, pastes }, "file", n);
+        const status = file.status !== undefined && file.status !== "ok" ? file.status : null;
+        const statusKey =
+          status === "missing"
+            ? "composer.attachment.fileMissing"
+            : status === "changed"
+              ? "composer.attachment.fileChanged"
+              : status === "unavailable"
+                ? "composer.attachment.fileUnavailable"
+                : null;
         return (
-          <li key={`file:${n}`} className="attachment" data-testid="attachment" data-kind="file" data-n={n}>
+          <li
+            key={`file:${n}`}
+            className="attachment"
+            data-testid="attachment"
+            data-kind="file"
+            data-n={n}
+            data-status={status ?? undefined}
+          >
             <span className="attachment-thumb attachment-file-icon" aria-hidden="true">
               <FileTypeIcon name={file.name} />
             </span>
@@ -101,6 +117,15 @@ export function Attachments({ images, files, pastes, onRemove, onExpand }: Attac
                 #{shown} <span className="attachment-name">{file.name}</span>
               </span>
               <span className="attachment-size">{formatFileSize(file.size)}</span>
+              {statusKey !== null && (
+                <span
+                  className="attachment-status"
+                  data-testid="attachment-file-status"
+                  data-status={status ?? undefined}
+                >
+                  {t(statusKey)}
+                </span>
+              )}
             </span>
             {remove("file", n)}
           </li>

@@ -83,7 +83,7 @@ describe("approval.jsonl：审批期间输入框还在，发消息 = 拒绝并�
         for (const sf of doc.live)
           for (const node of doc.surfaces.get(sf)!.nodes.values()) {
             if (nodeRole(node) === "omp.btn") buttons.add(node.id);
-            if (isApprovalDuplicateButton(node)) ids.add(node.id);
+            if (isApprovalDuplicateButton(node, doc.surfaces.get(sf)!)) ids.add(node.id);
           }
       }
       return { hidden: [...ids].sort(), buttons: buttons.size };
@@ -117,13 +117,114 @@ describe("button-approval.jsonl（omp 18.18.6，hello 声明了 button）：门�
     const kinds = new Set<string>();
     for (const { message } of tspDocMessages(loadTspFixture("button-approval"))) {
       applyMessage(doc, message);
-      for (const node of doc.surfaces.get("s:1")!.nodes.values()) {
+      const surface = doc.surfaces.get("s:1")!;
+      for (const node of surface.nodes.values()) {
         if (nodeRole(node) === "omp.btn") kinds.add(node.k);
-        if (isApprovalDuplicateButton(node)) hidden.add(`${node.k} ${node.id}`);
+        if (isApprovalDuplicateButton(node, surface)) hidden.add(`${node.k} ${node.id}`);
       }
     }
     expect([...kinds]).toEqual(["button"]);
     expect([...hidden].sort()).toEqual(["button t.actions/approve", "button t.actions/deny"]);
+  });
+});
+
+describe("approval-19-8.jsonl（omp 19.8 原生审批）：omp.approval 卡、Deny/Approve 按钮是唯一入口", () => {
+  const steps = replay("approval-19-8");
+  const waiting = steps.filter((step) => step.ask !== null);
+
+  it("omp.approval 卡被识别为审批门；composer 仍是发送目标并标明审批在等", () => {
+    expect(waiting.length).toBe(1);
+    for (const step of waiting) {
+      expect(step.ask).toEqual({ title: "bash", approval: true });
+      expect(step.target).toEqual({
+        kind: "ready",
+        sf: "s:1",
+        id: "dock/composer/composer/line/input",
+        approval: true,
+      });
+      expect(step.approve).toEqual({ sf: "s:1", id: "dock/composer/approval/0/actions/approve" });
+      expect(step.deny).toEqual({ sf: "s:1", id: "dock/composer/approval/0/actions/deny" });
+      // bash 的原生审批卡直接展示命令，没有 Details 按钮。
+      expect(step.details).toBeNull();
+    }
+    const last = steps.findLastIndex((step) => step.ask !== null);
+    expect(steps.slice(last + 1).every((step) => step.approve === null && step.deny === null)).toBe(true);
+    expect(steps[last + 1]?.target).toMatchObject({ kind: "ready", approval: false });
+  });
+
+  it("Deny / Approve 不再被当成重复按钮隐藏（选项列表只有额外作用域）；旧审批仍隐藏重复按钮", () => {
+    const doc = createDocument();
+    const ids = new Set<string>();
+    const buttons = new Set<string>();
+    for (const { message } of tspDocMessages(loadTspFixture("approval-19-8"))) {
+      applyMessage(doc, message);
+      const surface = doc.surfaces.get("s:1")!;
+      for (const node of surface.nodes.values()) {
+        if (nodeRole(node) === "omp.btn") buttons.add(node.id);
+        if (isApprovalDuplicateButton(node, surface)) ids.add(node.id);
+      }
+    }
+    expect([...buttons].sort()).toEqual([
+      "dock/composer/approval/0/actions/approve",
+      "dock/composer/approval/0/actions/deny",
+    ]);
+    expect([...ids]).toEqual([]);
+  });
+
+  it("原生审批卡有 Details 按钮（如非 shell 工具）时能找到它，且不隐藏", () => {
+    const doc = createDocument();
+    applyMessage(doc, { verb: "o", body: { id: "s:1", mode: "inline" } });
+    applyMessage(doc, {
+      verb: "f",
+      body: {
+        sf: "s:1",
+        s: 1,
+        ops: [
+          ["add", "dock", "s:1", null, { id: "dock", k: "col" }],
+          [
+            "add",
+            "dock/approval",
+            "dock",
+            null,
+            {
+              id: "dock/approval",
+              k: "col",
+              p: { role: "omp.approval" },
+              c: [
+                {
+                  id: "dock/approval/bar",
+                  k: "row",
+                  p: { role: "omp.approval.bar" },
+                  c: [
+                    {
+                      id: "dock/approval/bar/expand",
+                      k: "button",
+                      p: { role: "omp.btn", text: "Show all", actions: { click: "expand" } },
+                    },
+                  ],
+                },
+                {
+                  id: "dock/approval/actions",
+                  k: "row",
+                  p: { role: "omp.actions" },
+                  c: [
+                    {
+                      id: "dock/approval/actions/approve",
+                      k: "button",
+                      p: { role: "omp.btn", text: "Approve", actions: { click: "approve" } },
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        ],
+      },
+    });
+    expect(findGateButton(doc, GATE_ACTION_DETAILS)).toEqual({ sf: "s:1", id: "dock/approval/bar/expand" });
+    expect(findGateButton(doc, GATE_ACTION_APPROVE)).toEqual({ sf: "s:1", id: "dock/approval/actions/approve" });
+    const surface = doc.surfaces.get("s:1")!;
+    for (const node of surface.nodes.values()) expect(isApprovalDuplicateButton(node, surface)).toBe(false);
   });
 });
 

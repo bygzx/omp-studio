@@ -7,7 +7,8 @@ import { useT } from "../i18n/use-t.ts";
 import { reportError } from "../ui/errors.ts";
 import { CodeBlock } from "./CodeBlock.tsx";
 import { LocalImage } from "./LocalImage.tsx";
-import { splitMarks, type TextMark } from "./marks.ts";
+import { resolveMarks, type TextMark } from "./marks.ts";
+import { locateBlocks } from "./mark-source.ts";
 import { parseBlocks, parseStreaming, stabilizeStreaming, type BlockParse, type MarkdownBlock } from "./parse.ts";
 import { renderBlock, type RenderContext } from "./render.ts";
 import "./markdown.css";
@@ -55,6 +56,7 @@ function useKatex(needed: boolean, t: TFunction): KatexApi | null {
 function createContext(
   t: TFunction,
   marks: readonly TextMark[] | undefined,
+  renderMark: ((text: string, mark: TextMark) => ReactNode) | undefined,
   katex: KatexApi | null,
   openFile: ((href: string) => void) | undefined,
   loadImage: ((href: string) => Promise<string | null>) | undefined,
@@ -64,19 +66,8 @@ function createContext(
       window.studio.openExternal(href).catch((error: unknown) => reportError(t, error));
     },
     renderCode: ({ code, lang, closed }): ReactNode => <CodeBlock code={code} lang={lang} closed={closed} />,
-    renderText:
-      marks === undefined || marks.length === 0
-        ? undefined
-        : (text) =>
-            splitMarks(text, marks).map((piece, index) =>
-              piece.className === undefined ? (
-                piece.text
-              ) : (
-                <span key={index} className={piece.className}>
-                  {piece.text}
-                </span>
-              ),
-            ),
+    marks,
+    renderMark,
     katex,
     openFile,
     renderImage:
@@ -89,26 +80,30 @@ function createContext(
 const Block = memo(
   function Block({
     block,
+    offset,
     t,
     marks,
+    renderMark,
     katex,
     openFile,
     loadImage,
   }: {
     block: MarkdownBlock;
+    offset: number;
     t: TFunction;
     marks: readonly TextMark[] | undefined;
+    renderMark: ((text: string, mark: TextMark) => ReactNode) | undefined;
     katex: KatexApi | null;
     openFile: ((href: string) => void) | undefined;
     loadImage: ((href: string) => Promise<string | null>) | undefined;
   }) {
     const context = useMemo(
-      () => createContext(t, marks, katex, openFile, loadImage),
-      [t, marks, katex, openFile, loadImage],
+      () => createContext(t, marks, renderMark, katex, openFile, loadImage),
+      [t, marks, renderMark, katex, openFile, loadImage],
     );
     return (
       <div className="md-block" data-anchor>
-        {renderBlock(block, context)}
+        {renderBlock(block, context, offset)}
       </div>
     );
   },
@@ -116,6 +111,8 @@ const Block = memo(
   (prev, next) =>
     prev.t === next.t &&
     prev.marks === next.marks &&
+    prev.renderMark === next.renderMark &&
+    prev.offset === next.offset &&
     prev.openFile === next.openFile &&
     prev.loadImage === next.loadImage &&
     prev.block.src === next.block.src &&
@@ -124,7 +121,8 @@ const Block = memo(
 );
 
 /**
- * `marks`：文字里的字面标记（要传稳定引用，变了所有块重画）。
+ * `marks`：md.marks（范围相对 `source` 的 UTF-16 坐标；要传稳定引用，变了所有块重画；范围失效时整条丢弃，不回退字面匹配）。
+ * `renderMark`：被 mark 覆盖的文字片段怎么画（TSP 层传 TspMark；不给时按 mark 的样式属性画 span）。
  * `openFile`：本地文件链接（`file:` 或相对路径）点了交给它（同样要稳定引用）；不给时这类链接按纯文字显示。
  * `loadImage`：本地图片（`![alt](路径)`）读成图片地址（读不到给 null 或失败）；和 openFile 都给了才显示本地图片（LocalImage），否则按文件链接显示。
  */
@@ -132,26 +130,33 @@ export function Markdown({
   source,
   streaming = false,
   marks,
+  renderMark,
   openFile,
   loadImage,
 }: {
   source: string;
   streaming?: boolean;
   marks?: readonly TextMark[] | undefined;
+  renderMark?: ((text: string, mark: TextMark) => ReactNode) | undefined;
   openFile?: ((href: string) => void) | undefined;
   loadImage?: ((href: string) => Promise<string | null>) | undefined;
 }) {
   const t = useT();
+  const resolvedMarks = useMemo(() => resolveMarks(source, marks), [source, marks]);
   // 上一次流式解析的结果，给下一次增量解析复用；不在流式时清掉。
   const stream = useRef<BlockParse | null>(null);
-  const blocks = useMemo(() => {
+  const parsed = useMemo(() => {
     if (!streaming) {
       stream.current = null;
-      return parseBlocks(source);
+      const blocks = parseBlocks(source);
+      return { blocks, offsets: locateBlocks(source, blocks) };
     }
-    stream.current = parseStreaming(stream.current, stabilizeStreaming(source));
-    return stream.current.blocks;
+    const stable = stabilizeStreaming(source);
+    stream.current = parseStreaming(stream.current, stable);
+    const blocks = stream.current.blocks;
+    return { blocks, offsets: locateBlocks(stable, blocks) };
   }, [source, streaming, stream]);
+  const blocks = parsed.blocks;
   // 画完就放掉 token（约是原文的 5–10 倍，对话里每条回答都留着）：memo 跳过的块不再用它，少数重画的块按原文重解析（parse.ts 的 blockTokens）。
   // 流式时下一次增量解析只看块的原文和块首位置，不看 token。
   useEffect(() => {
@@ -164,7 +169,17 @@ export function Markdown({
   return (
     <div className="md" data-streaming={streaming || undefined}>
       {blocks.map((block, index) => (
-        <Block key={index} block={block} t={t} marks={marks} katex={katex} openFile={openFile} loadImage={loadImage} />
+        <Block
+          key={index}
+          block={block}
+          offset={parsed.offsets[index] ?? 0}
+          t={t}
+          marks={resolvedMarks}
+          renderMark={renderMark}
+          katex={katex}
+          openFile={openFile}
+          loadImage={loadImage}
+        />
       ))}
     </div>
   );

@@ -244,6 +244,9 @@ test("窗口很矮时斜杠、@ 文件、Ctrl+R 菜单缩到主区顶边以内�
   const project = path.join(work, "项目 目录");
   await mkdir(agentDir, { recursive: true });
   await mkdir(project);
+  await mkdir(path.join(project, "sub"));
+  await writeFile(path.join(project, "sub", "deep-file.md"), "x");
+  await writeFile(path.join(project, "sub", "doc-1 - 话术.md"), "x");
   await writeFile(
     path.join(agentDir, "models.yml"),
     "providers:\n  slash-local:\n    baseUrl: http://127.0.0.1:9/v1\n    auth: none\n    api: openai-completions\n    models:\n      - id: slash-one\n",
@@ -314,9 +317,27 @@ test("窗口很矮时斜杠、@ 文件、Ctrl+R 菜单缩到主区顶边以内�
     await expect(compact).toBeVisible();
     await expect(compact.getByTestId("slash-studio")).toHaveCount(0);
     await input.fill("");
+    await input.pressSequentially("@");
+    const fileMenu = page.getByTestId("file-menu");
+    // 裸 `@` 先出目录；选中目录插入 `@sub/`，菜单接着列这一层。
+    await fileMenu.getByRole("option", { name: "sub/" }).click();
+    await expect(input).toHaveValue("@sub/");
+    await expect(fileMenu.getByRole("option", { name: "deep-file.md" })).toBeVisible();
+    // 普通查询能直接找到深层文件。
+    await input.fill("");
+    await input.pressSequentially("@deep");
+    await expect(fileMenu.getByRole("option", { name: /deep-file\.md/ })).toBeVisible();
+    // 名字带空格的文件也能找到，选中后写成 @"…"。
+    await input.fill("");
+    await input.pressSequentially("@doc-1");
+    const spaced = fileMenu.getByRole("option", { name: /doc-1/ });
+    await expect(spaced).toBeVisible();
+    await spaced.click();
+    await expect(input).toHaveValue('@"sub/doc-1 - 话术.md" ');
+    await input.fill("");
     await input.pressSequentially("@note");
-    await expect(page.getByTestId("file-menu").getByRole("option")).toHaveCount(15);
-    await expectFits(page.getByTestId("file-menu"));
+    await expect(fileMenu.getByRole("option")).toHaveCount(15);
+    await expectFits(fileMenu);
     await input.fill("");
     await input.press("Control+r");
     await expect(page.getByTestId("history-row")).toHaveCount(15);

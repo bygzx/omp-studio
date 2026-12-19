@@ -79,3 +79,80 @@ describe("读默认值和角色表", () => {
     expect(await readModelDefaults(omp.deps, null)).toEqual({ model: "g/m", thinkingLevel: "high" });
   });
 });
+
+describe("modelPreset / modelPresets 覆盖规则（omp 19.8）", () => {
+  it("项目预设覆盖 default 模型和思考档位；预设没写的角色回退配置，null 去掉角色", async () => {
+    const omp = fakeOmp(
+      {
+        modelRoles: { default: "g/default", smol: "g/smol", plan: "g/plan" },
+        defaultThinkingLevel: "high",
+      },
+      {
+        modelPreset: "team",
+        modelPresets: {
+          team: {
+            modelRoles: { default: "p/opus:high", smol: null, review: "p/review" },
+            defaultThinkingLevel: "low",
+          },
+        },
+      },
+    );
+    expect(await readModelDefaults(omp.deps, "C:\\proj")).toEqual({ model: "p/opus:high", thinkingLevel: "low" });
+    expect(await readModelRoles(omp.deps, "C:\\proj")).toEqual({
+      default: "p/opus:high",
+      plan: "g/plan",
+      review: "p/review",
+    });
+    // 全局（中性目录）没有项目预设：照旧读全局配置。
+    expect(await readModelDefaults(omp.deps, null)).toEqual({ model: "g/default", thinkingLevel: "high" });
+  });
+
+  it("预设的 defaultThinkingLevel 缺省或无效时沿用配置的；简写换成规范档位", async () => {
+    const config = {
+      modelRoles: { default: "g/m" },
+      defaultThinkingLevel: "high",
+      modelPreset: "p",
+      modelPresets: {
+        p: { modelRoles: { default: "p/m" } },
+        aliased: { modelRoles: { default: "p/a" }, defaultThinkingLevel: "med" },
+        invalid: { modelRoles: { default: "p/b" }, defaultThinkingLevel: "inherit" },
+      },
+    };
+    expect(await readModelDefaults(fakeOmp(config, {}).deps, null)).toEqual({ model: "p/m", thinkingLevel: "high" });
+    expect(await readModelDefaults(fakeOmp({ ...config, modelPreset: "aliased" }, {}).deps, null)).toEqual({
+      model: "p/a",
+      thinkingLevel: "medium",
+    });
+    expect(await readModelDefaults(fakeOmp({ ...config, modelPreset: "invalid" }, {}).deps, null)).toEqual({
+      model: "p/b",
+      thinkingLevel: "high",
+    });
+  });
+
+  it("预设里 default 角色为 null 时清掉 default，模型回退为 null（由 omp 自选）", async () => {
+    const omp = fakeOmp(
+      { modelRoles: { default: "g/m" }, defaultThinkingLevel: "high" },
+      { modelPreset: "bare", modelPresets: { bare: { modelRoles: { default: null }, defaultThinkingLevel: "low" } } },
+    );
+    expect(await readModelDefaults(omp.deps, "C:\\proj")).toEqual({ model: null, thinkingLevel: "low" });
+    expect(await readModelRoles(omp.deps, "C:\\proj")).toEqual({});
+  });
+
+  it("modelPreset 指向已删除/写错的预设，或已 clear（没有 modelPreset），都回退到配置", async () => {
+    const global = { modelRoles: { default: "g/m" }, defaultThinkingLevel: "high" };
+    const presets = { other: { modelRoles: { default: "p/other" }, defaultThinkingLevel: "low" } };
+    expect(
+      await readModelDefaults(fakeOmp({ ...global, modelPreset: "gone", modelPresets: presets }, {}).deps, null),
+    ).toEqual({ model: "g/m", thinkingLevel: "high" });
+    expect(await readModelDefaults(fakeOmp({ ...global, modelPresets: presets }, {}).deps, null)).toEqual({
+      model: "g/m",
+      thinkingLevel: "high",
+    });
+    expect(
+      await readModelDefaults(
+        fakeOmp({ ...global, modelPreset: "nulled", modelPresets: { nulled: null } }, {}).deps,
+        null,
+      ),
+    ).toEqual({ model: "g/m", thinkingLevel: "high" });
+  });
+});

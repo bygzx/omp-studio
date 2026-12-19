@@ -160,14 +160,14 @@ d("合并回基分支", () => {
   it("worktree 里提交后合并：基分支拿到改动；没有新提交时是 nothing_to_merge", async () => {
     const dir = await fresh();
     const wt = await createWorktree(dir, opts);
-    expect(await mergeWorktree(dir, wt.path, wt.branch, wt.baseBranch)).toEqual({ kind: "nothing_to_merge" });
+    expect(await mergeWorktree(dir, wt.path, wt.branch, wt.baseBranch, wt.path)).toEqual({ kind: "nothing_to_merge" });
 
     await put(wt.path, "新 功能.txt", "feature\n");
     sh(wt.path, "add", "-A");
     sh(wt.path, "commit", "-m", "加功能");
     expect(await worktreeInfo(dir, wt.branch, wt.baseBranch)).toMatchObject({ commitsAhead: 1 });
 
-    const result = await mergeWorktree(dir, wt.path, wt.branch, wt.baseBranch);
+    const result = await mergeWorktree(dir, wt.path, wt.branch, wt.baseBranch, wt.path);
     expect(result).toEqual({ kind: "merged", commit: sh(dir, "rev-parse", "HEAD") });
     expect(await readFile(path.join(dir, "新 功能.txt"), "utf8")).toBe("feature\n");
   });
@@ -176,7 +176,7 @@ d("合并回基分支", () => {
     const dir = await fresh();
     const wt = await createWorktree(dir, opts);
     await put(wt.path, "w.txt", "w\n");
-    expect(await mergeWorktree(dir, wt.path, wt.branch, wt.baseBranch)).toEqual({
+    expect(await mergeWorktree(dir, wt.path, wt.branch, wt.baseBranch, wt.path)).toEqual({
       kind: "blocked",
       reason: "worktree_dirty",
     });
@@ -184,14 +184,14 @@ d("合并回基分支", () => {
     sh(wt.path, "commit", "-m", "w");
 
     await put(dir, "a.txt", "dirty\n");
-    expect(await mergeWorktree(dir, wt.path, wt.branch, wt.baseBranch)).toEqual({
+    expect(await mergeWorktree(dir, wt.path, wt.branch, wt.baseBranch, wt.path)).toEqual({
       kind: "blocked",
       reason: "base_dirty",
     });
     sh(dir, "checkout", "--", "a.txt");
 
     sh(dir, "checkout", "-b", "other");
-    expect(await mergeWorktree(dir, wt.path, wt.branch, wt.baseBranch)).toEqual({
+    expect(await mergeWorktree(dir, wt.path, wt.branch, wt.baseBranch, wt.path)).toEqual({
       kind: "blocked",
       reason: "base_not_checked_out",
       currentBranch: "other",
@@ -207,7 +207,7 @@ d("合并回基分支", () => {
     sh(dir, "commit", "-am", "main 改动");
     const mainHead = sh(dir, "rev-parse", "HEAD");
 
-    const result = await mergeWorktree(dir, wt.path, wt.branch, wt.baseBranch);
+    const result = await mergeWorktree(dir, wt.path, wt.branch, wt.baseBranch, wt.path);
     expect(result).toEqual({ kind: "conflict", files: ["a.txt"] });
     expect(sh(dir, "rev-parse", "HEAD")).toBe(mainHead);
     expect(await readFile(path.join(dir, "a.txt"), "utf8")).toBe("来自 main\nbeta\n");
@@ -268,7 +268,7 @@ d("丢弃和清理", () => {
     await put(legacy, "旧.txt", "old\n");
     sh(legacy, "add", "-A");
     sh(legacy, "commit", "-m", "旧位置");
-    expect(await mergeWorktree(dir, legacy, "studio/deadbeef", "main")).toMatchObject({ kind: "merged" });
+    expect(await mergeWorktree(dir, legacy, "studio/deadbeef", "main", legacy)).toMatchObject({ kind: "merged" });
     await removeWorktree(dir, legacy, "studio/deadbeef");
     expect(await exists(legacy)).toBe(false);
     expect(branches(dir)).toEqual(["main"]);
@@ -292,5 +292,110 @@ d("丢弃和清理", () => {
     await rm(wt.path, { recursive: true, force: true });
     await cleanupOrphanWorktrees(dir, []);
     expect(sh(dir, "worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(1);
+  });
+});
+
+// 状态核对不依赖真实 omp：直接用 git worktree 建临时仓库里的 worktree。
+describe("合并 / 丢弃前核对任务 worktree 状态", () => {
+  const rawWorktree = async (dir: string, branch: string, label: string): Promise<string> => {
+    const wt = path.join(scratch, `${label} ${++n}`);
+    sh(dir, "worktree", "add", "-b", branch, wt);
+    return wt;
+  };
+  const errorOf = async (promise: Promise<unknown>): Promise<Error> => {
+    try {
+      await promise;
+    } catch (error) {
+      return error as Error;
+    }
+    throw new Error("expected promise to reject");
+  };
+
+  it("/wt 漂移到另一个 worktree：合并和丢弃都拒绝，指出实际与记录目录，不做写操作也不改绑", async () => {
+    const dir = await fresh();
+    const recorded = await rawWorktree(dir, "studio/old", "旧 worktree");
+    const moved = await rawWorktree(dir, "studio/new", "新 worktree");
+    await put(recorded, "old.txt", "old\n");
+    sh(recorded, "add", "-A");
+    sh(recorded, "commit", "-m", "旧 worktree 的提交");
+    const mainHead = sh(dir, "rev-parse", "HEAD");
+    const statusBefore = sh(dir, "status", "--porcelain");
+
+    const mergeError = await errorOf(mergeWorktree(dir, recorded, "studio/old", "main", moved));
+    expect(mergeError.message).toMatch(/refusing/i);
+    expect(mergeError.message).toContain(recorded);
+    expect(mergeError.message).toContain(moved);
+
+    const discardError = await errorOf(removeWorktree(dir, recorded, "studio/old", { cwd: moved }));
+    expect(discardError.message).toMatch(/refusing/i);
+    expect(discardError.message).toContain(recorded);
+    expect(discardError.message).toContain(moved);
+
+    expect(sh(dir, "rev-parse", "HEAD")).toBe(mainHead);
+    expect(sh(dir, "status", "--porcelain")).toBe(statusBefore);
+    expect(await exists(recorded)).toBe(true);
+    expect(await exists(moved)).toBe(true);
+    expect(branches(dir)).toEqual(expect.arrayContaining(["main", "studio/old", "studio/new"]));
+  });
+
+  it("记录的 worktree 目录已被删除：合并和丢弃都拒绝，不合并也不删分支", async () => {
+    const dir = await fresh();
+    const wt = await rawWorktree(dir, "studio/gone", "已删除 worktree");
+    await put(wt, "gone.txt", "gone\n");
+    sh(wt, "add", "-A");
+    sh(wt, "commit", "-m", "待合并");
+    const mainHead = sh(dir, "rev-parse", "HEAD");
+    await rm(wt, { recursive: true, force: true });
+
+    const mergeError = await errorOf(mergeWorktree(dir, wt, "studio/gone", "main", wt));
+    expect(mergeError.message).toMatch(/refusing/i);
+    expect(mergeError.message).toContain(wt);
+    expect(mergeError.message).toMatch(/does not exist/i);
+
+    const discardError = await errorOf(removeWorktree(dir, wt, "studio/gone", { cwd: wt }));
+    expect(discardError.message).toMatch(/refusing/i);
+    expect(discardError.message).toContain(wt);
+
+    expect(sh(dir, "rev-parse", "HEAD")).toBe(mainHead);
+    expect(branches(dir)).toContain("studio/gone");
+  });
+
+  it("worktree 分支已更换：合并和丢弃都拒绝，指出实际分支和记录分支", async () => {
+    const dir = await fresh();
+    const wt = await rawWorktree(dir, "studio/changed", "分支 变化");
+    await put(wt, "changed.txt", "changed\n");
+    sh(wt, "add", "-A");
+    sh(wt, "commit", "-m", "待合并");
+    sh(wt, "checkout", "-b", "feature/other");
+    const mainHead = sh(dir, "rev-parse", "HEAD");
+
+    const mergeError = await errorOf(mergeWorktree(dir, wt, "studio/changed", "main", wt));
+    expect(mergeError.message).toMatch(/refusing/i);
+    expect(mergeError.message).toContain(wt);
+    expect(mergeError.message).toContain("feature/other");
+    expect(mergeError.message).toContain("studio/changed");
+
+    const discardError = await errorOf(removeWorktree(dir, wt, "studio/changed", { cwd: wt }));
+    expect(discardError.message).toMatch(/refusing/i);
+    expect(discardError.message).toContain(wt);
+    expect(discardError.message).toContain("feature/other");
+    expect(discardError.message).toContain("studio/changed");
+
+    expect(sh(dir, "rev-parse", "HEAD")).toBe(mainHead);
+    expect(await exists(wt)).toBe(true);
+    expect(branches(dir)).toEqual(expect.arrayContaining(["studio/changed", "feature/other"]));
+  });
+
+  it("正常路径：cwd 等于记录的 worktree 时合并和丢弃保持原行为", async () => {
+    const dir = await fresh();
+    const wt = await rawWorktree(dir, "studio/normal", "正常 worktree");
+    await put(wt, "normal.txt", "normal\n");
+    sh(wt, "add", "-A");
+    sh(wt, "commit", "-m", "正常提交");
+    expect(await mergeWorktree(dir, wt, "studio/normal", "main", wt)).toMatchObject({ kind: "merged" });
+    expect(await readFile(path.join(dir, "normal.txt"), "utf8")).toBe("normal\n");
+    await removeWorktree(dir, wt, "studio/normal", { cwd: wt });
+    expect(await exists(wt)).toBe(false);
+    expect(branches(dir)).toEqual(["main"]);
   });
 });

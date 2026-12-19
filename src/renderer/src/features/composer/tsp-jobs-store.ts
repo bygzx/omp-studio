@@ -6,8 +6,10 @@ import type { TaskId } from "../../../../shared/ipc.ts";
 import {
   agentStatuses,
   deriveTspJobs,
+  findJobsDockRow,
   findJobsHudSeg,
   findJobsOverlayItem,
+  isHudPlaceholderJob,
   JOBS_NODES,
   markJobsCancelled,
   mergeTspJobs,
@@ -84,28 +86,37 @@ export function peekTspJobs(taskId: TaskId): readonly Job[] {
   return states.get(taskId) ?? NO_JOBS;
 }
 
-/** 结束作业（`id` 或 "all"）：主进程拼 `/jobs kill <id>`；成功后把运行中的记为已取消（omp 成功时没有任何回应，实测 18.12.5）。出错抛 omp 的 toast 原文。 */
+/**
+ * 结束作业（`id` 或 "all"）：19.8 dock 有这一行时发 `jobs.cancel=<id>`（omp 直接取消对应作业）；否则主进程拼 `/jobs kill <id>`
+ * （旧版 omp / `all` / 子代理作业）。成功后把运行中的记为已取消（omp 成功时没有任何回应）。出错抛 omp 的 toast 原文。
+ */
 export async function killTspJob(taskId: TaskId, id: string): Promise<void> {
-  await window.studio.runTaskCommand(taskId, { kind: "jobsKill", id });
+  const doc = peekTspDocument(taskId);
+  const row = id !== "all" && doc ? findJobsDockRow(doc, id) : null;
+  if (row) await window.studio.sendTspEvent(taskId, { ev: "action", sf: row.sf, id: row.id, act: `jobs.cancel=${id}` });
+  else await window.studio.runTaskCommand(taskId, { kind: "jobsKill", id });
   set(taskId, markJobsCancelled(states.get(taskId) ?? NO_JOBS, id, Date.now()));
 }
 
 const OPEN_TIMEOUT_MS = 4000;
 
 /**
- * 打开 omp 的作业弹窗并选中这个作业：hud 上有作业胶囊就点它（动作 `jobs.open`），没有就发 `/jobs`（经 sendPrompt 直达 omp，
- * 不走 studio 的斜杠拦截）；弹窗出现后发 `select` 把右边的详情切到这个作业。弹窗里没有这个作业（omp 已经不列了）时停在弹窗上。
+ * 打开 omp 的作业弹窗并选中这个作业：19.8 dock 有这个作业的行就发 `jobs.open=<id>`（弹窗直接选中它）；否则点 hud 的作业胶囊
+ * （动作 `jobs.open`），没有胶囊就发 `/jobs`（经 sendPrompt 直达 omp，不走 studio 的斜杠拦截）；弹窗出现后发 `select`
+ * 把右边的详情切到这个作业（占位作业选第一个运行中的真实作业）。弹窗里没有这个作业（omp 已经不列了）时停在弹窗上。
  */
 export async function openTspJobs(taskId: TaskId, jobId: string): Promise<void> {
+  const placeholderId = isHudPlaceholderJob(jobId);
   const selectIn = (): boolean => {
     const doc = peekTspDocument(taskId);
-    const target = doc ? findJobsOverlayItem(doc, jobId) : null;
+    const target = doc ? findJobsOverlayItem(doc, jobId, placeholderId) : null;
     if (!target) return false;
     void window.studio.sendTspEvent(taskId, { ev: "select", sf: target.sf, id: target.list, item: target.item });
     return true;
   };
   if (selectIn()) return;
   const doc = peekTspDocument(taskId);
+  const row = !placeholderId && doc ? findJobsDockRow(doc, jobId) : null;
   const seg = doc ? findJobsHudSeg(doc) : null;
   const { promise: opened, resolve } = Promise.withResolvers<void>();
   const timer = setTimeout(() => {
@@ -118,7 +129,9 @@ export async function openTspJobs(taskId: TaskId, jobId: string): Promise<void> 
     stop();
     resolve();
   });
-  if (seg) await window.studio.sendTspEvent(taskId, { ev: "action", sf: seg.sf, id: seg.id, act: "jobs.open" });
+  if (row)
+    await window.studio.sendTspEvent(taskId, { ev: "action", sf: row.sf, id: row.id, act: `jobs.open=${jobId}` });
+  else if (seg) await window.studio.sendTspEvent(taskId, { ev: "action", sf: seg.sf, id: seg.id, act: "jobs.open" });
   else await window.studio.sendPrompt(taskId, { text: "/jobs", whenBusy: "steer" });
   await opened;
 }

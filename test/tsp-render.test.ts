@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { parseAnsi, parseAnsiStream, type AnsiParse } from "../src/renderer/src/features/tsp/ansi.ts";
-import { changedRange, parseDiff, splitRows } from "../src/renderer/src/features/tsp/diff-parse.ts";
+import {
+  changedRange,
+  diffLayout,
+  diffLineExtents,
+  parseDiff,
+  splitRows,
+} from "../src/renderer/src/features/tsp/diff-parse.ts";
 import { formatCount } from "../src/renderer/src/features/composer/usage-format.ts";
 import {
   extentToCss,
@@ -263,5 +269,68 @@ describe("diff", () => {
       ["b", "y"],
       ["c", null],
     ]);
+  });
+
+  it("auto 在 stream=true 时保持 unified，结束后才允许按宽度 / 行长切分栏；wrap=false 走 nowrap", () => {
+    const wide = { mode: "auto", widthChars: 140, maxLineChars: 10, gutterChars: 2 };
+    expect(diffLayout({ ...wide, stream: true, wrap: false })).toEqual({ split: false, nowrap: true });
+    expect(diffLayout({ ...wide, stream: false, wrap: false })).toEqual({ split: true, nowrap: true });
+    expect(diffLayout({ ...wide, stream: false, wrap: true })).toEqual({ split: true, nowrap: false });
+    expect(diffLayout({ ...wide, stream: false, wrap: undefined })).toEqual({ split: true, nowrap: false });
+    expect(diffLayout({ ...wide, mode: "unified", stream: false })).toEqual({ split: false, nowrap: false });
+    expect(diffLayout({ ...wide, mode: "split", stream: true })).toEqual({ split: true, nowrap: false });
+    // 容器太窄或两侧最宽行放不下时保持 unified。
+    expect(diffLayout({ ...wide, stream: false, widthChars: 40 })).toEqual({ split: false, nowrap: false });
+    expect(diffLayout({ mode: "auto", stream: false, widthChars: 80, maxLineChars: 60, gutterChars: 2 })).toEqual({
+      split: false,
+      nowrap: false,
+    });
+  });
+
+  it("流式长 diff 的每个前缀都不把半个头当成正文，完整后和整篇解析一致", () => {
+    const patch = [
+      "diff --git a/x b/x",
+      "index 1..2 100644",
+      "--- a/x",
+      "+++ b/x",
+      "@@ -1,3 +1,3 @@ fn",
+      " keep",
+      "-old line",
+      "+new line",
+      " tail",
+      "@@ -20,2 +20,2 @@",
+      "-a",
+      "+b",
+      "",
+    ].join("\n");
+    const full = parseDiff(patch);
+    for (let end = 0; end <= patch.length; end += 1) {
+      const partial = parseDiff(patch.slice(0, end), { stream: true });
+      for (const hunk of partial) {
+        for (const line of hunk.lines) {
+          expect(line.text).not.toMatch(
+            /^(@@|diff --git|index |--- |\+\+\+ |new file|deleted file|similarity|rename )/,
+          );
+        }
+      }
+    }
+    expect(parseDiff(patch, { stream: true })).toEqual(full);
+    expect(diffLineExtents(full)).toEqual({ maxOld: 8, maxNew: 8, maxText: 8 });
+  });
+
+  it("长流式 diff 按块追加后文字保持正确（没有丢行 / 串行 / 头行泄漏）", () => {
+    const lines = ["@@ -1,300 +1,300 @@", ...Array.from({ length: 300 }, (_, i) => `+line ${i}`)];
+    const patch = `${lines.join("\n")}\n`;
+    let acc = "";
+    let parsed = parseDiff("", { stream: true });
+    for (let i = 0; i < patch.length; i += 17) {
+      acc = patch.slice(0, i + 17);
+      parsed = parseDiff(acc, { stream: true });
+    }
+    expect(acc).toBe(patch);
+    const final = parseDiff(patch, { stream: true });
+    expect(final).toEqual(parsed);
+    expect(final[0]!.lines.map((line) => line.text)).toEqual(Array.from({ length: 300 }, (_, i) => `line ${i}`));
+    expect(diffLineExtents(final)).toMatchObject({ maxOld: 0, maxNew: 8, maxText: 8 });
   });
 });

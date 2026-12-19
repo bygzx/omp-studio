@@ -7,9 +7,11 @@ import {
   estimateRetrySeconds,
   modeCommandBlocker,
   modeCommandDone,
+  isModeCommandText,
   parseLoaderText,
   parseModeText,
   sameComposerFacts,
+  sessionModeFromChange,
   type ComposerFacts,
   type ComposerMode,
 } from "../src/shared/tsp/composer-facts.ts";
@@ -245,7 +247,7 @@ describe("按片段名认模式 / 扩展状态：别的片段文字再像也不�
   }
 
   it("分支叫 Vibe / Plan / Loop: running 的 git 事实不是模式", () => {
-    for (const text of ["Vibe", "Plan", "Loop: running 1/2", "Goal 12"]) {
+    for (const text of ["Vibe", "Precise", "Plan", "Loop: running 1/2", "Goal 12"]) {
       const facts = deriveComposerFacts(docWithFacts([{ name: "git", text, icon: "branch" }]));
       expect(facts).toMatchObject({ composer: true, mode: null, extStatuses: [] });
     }
@@ -265,6 +267,25 @@ describe("按片段名认模式 / 扩展状态：别的片段文字再像也不�
     expect(facts.mode).toEqual({ kind: "prewalk" });
     expect(facts.extStatuses).toEqual(["Indexed", "LSP ready"]);
   });
+
+  it("mode 片段文字 Precise 读成 precise 模式（omp 19.6 起）", () => {
+    const facts = deriveComposerFacts(docWithFacts([{ name: "mode", text: "Precise", icon: "precise" }]));
+    expect(facts.mode).toEqual({ kind: "precise" });
+    expect(facts.extStatuses).toEqual([]);
+  });
+});
+
+describe("Precise 模式（modes-19-8 真实录制，omp 19.8.0）", () => {
+  const steps = replay("modes-19-8");
+
+  it("输入框卡片上的 mode 片段：无 → Precise → 无", () => {
+    expect(sequence(steps, (facts) => facts.mode)).toEqual(["null", JSON.stringify({ kind: "precise" }), "null"]);
+  });
+
+  it("只有模式片段，不误读成扩展状态", () => {
+    const precise = steps.find((step) => step.facts.mode?.kind === "precise");
+    expect(precise?.facts).toMatchObject({ extStatuses: [], rate: null, retry: null, compaction: null });
+  });
 });
 
 describe("parseModeText：omp 状态行 mode 片段的每种写法", () => {
@@ -273,6 +294,8 @@ describe("parseModeText：omp 状态行 mode 片段的每种写法", () => {
     ["Plan (paused)", "pause", { kind: "plan", paused: true }],
     ["Prewalk", undefined, { kind: "prewalk" }],
     ["Vibe", undefined, { kind: "vibe" }],
+    ["Precise", "precise", { kind: "precise" }],
+    ["Precise mode", "precise", null],
     [
       "Goal 2.1K/1.5K",
       "warning",
@@ -338,6 +361,34 @@ describe("模式命令：发之前看当前模式，发出后看模式变没变"
     expect(modeCommandDone("vibe", null, { kind: "vibe" }, false)).toBe(true);
   });
 
+  it("/precise 与 Plan / Vibe / Goal 互斥：按 omp 的检查顺序给出拒绝原因；当前模式再发是退出", () => {
+    expect(modeCommandBlocker("precise", null)).toBeNull();
+    expect(modeCommandBlocker("precise", { kind: "precise" })).toBeNull();
+    expect(modeCommandBlocker("precise", plan)).toBe("Exit plan mode first.");
+    expect(modeCommandBlocker("precise", { kind: "vibe" })).toBe("Exit vibe mode first.");
+    expect(
+      modeCommandBlocker("precise", { kind: "goal", fact: { status: "active", usedLabel: "0", budgetLabel: null } }),
+    ).toBe("Exit goal mode first.");
+    expect(modeCommandBlocker("plan", { kind: "precise" })).toBe("Exit precise mode first.");
+    expect(modeCommandBlocker("vibe", { kind: "precise" })).toBe("Exit precise mode first.");
+    expect(
+      modeCommandBlocker("plan", { kind: "goal", fact: { status: "paused", usedLabel: "0", budgetLabel: null } }),
+    ).toBe("Exit goal mode first.");
+    expect(
+      modeCommandBlocker("vibe", { kind: "goal", fact: { status: "active", usedLabel: "0", budgetLabel: null } }),
+    ).toBe("Exit goal mode first.");
+  });
+
+  it("/precise 开 → 关或 omp 弹确认算生效；没变不算", () => {
+    const precise: ComposerMode = { kind: "precise" };
+    expect(modeCommandDone("precise", null, precise, false)).toBe(true);
+    expect(modeCommandDone("precise", precise, null, false)).toBe(true);
+    expect(modeCommandDone("precise", plan, precise, false)).toBe(true);
+    expect(modeCommandDone("precise", null, null, false)).toBe(false);
+    expect(modeCommandDone("precise", precise, precise, false)).toBe(false);
+    expect(modeCommandDone("precise", precise, precise, true)).toBe(true);
+  });
+
   it("/plan-review 只看弹窗；/loop 开启看模式变成 loop、关闭看不再是 loop", () => {
     expect(modeCommandDone("planReview", plan, plan, false)).toBe(false);
     expect(modeCommandDone("planReview", plan, plan, true)).toBe(true);
@@ -363,6 +414,7 @@ describe("模式命令的文本（TaskCommand → /命令）", () => {
     expect(text({ kind: "plan" })).toBe("/plan");
     expect(text({ kind: "planReview" })).toBe("/plan-review");
     expect(text({ kind: "vibe" })).toBe("/vibe");
+    expect(text({ kind: "precise" })).toBe("/precise");
     expect(text({ kind: "loopStop" })).toBe("/loop");
     expect(text({ kind: "loopStart" })).toBe("/loop");
   });
@@ -407,6 +459,29 @@ describe("模式命令的文本（TaskCommand → /命令）", () => {
       expect(() => parseTaskCommand(bad), JSON.stringify(bad)).toThrow();
     // 有次数（或条件）时，提示可以以数字开头。
     expect(text({ kind: "loopStart", limit: "2", prompt: "3 apples" })).toBe("/loop 2 3 apples");
+  });
+});
+
+describe("会话文件 mode_change：composer.bar 去掉 mode 时补齐持久模式", () => {
+  it.each<[unknown, ComposerMode | null]>([
+    ["plan", { kind: "plan", paused: false }],
+    ["vibe", { kind: "vibe" }],
+    ["precise", { kind: "precise" }],
+    ["goal", null],
+    ["goal_paused", null],
+    ["plan_paused", null],
+    ["none", null],
+    ["bogus", null],
+    [42, null],
+  ])("%j → %j", (mode, expected) => {
+    expect(sessionModeFromChange(mode)).toEqual(expected);
+  });
+
+  it("手敲的模式命令（带可选参数）触发会话文件回读；别的文字不算", () => {
+    for (const text of ["/precise", "/precise fix tests", "/plan", "/vibe", "/loop 3", "/goal Ship it", "/prewalk off"])
+      expect(isModeCommandText(text), text).toBe(true);
+    for (const text of ["precise", "/precisely", "/btw", "hello /precise"])
+      expect(isModeCommandText(text), text).toBe(false);
   });
 });
 

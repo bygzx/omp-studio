@@ -1,8 +1,11 @@
-// `picker`（规范 elements-lists.md#picker）：数据驱动的模态面板——搜索头、范围列（或图标 rail）、标签、事实列、虚拟滚动的行、
-// 预览、策略条、档位滑杆（PickerLevel.tsx）、动作栏。选中项、query、过滤和排序都在 omp：这边的指针操作发 select / activate / action，
-// 键盘（含搜索框打字、输入法）写进伪终端，omp 回 `set p {query, order, selected, …}`。
-// `search:"list"` 把搜索放进列表的表头行（没有头一行），`density:"snug"` 收紧行高，`anchor:"composer"` 从 studio 的输入框往上弹（interactive.css）。
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+// `picker`（规范 elements-lists.md#picker）：数据驱动的面板——搜索头（head / list / none / bar）、范围列（或 bar 的圆按钮 / 图标 rail）、
+// 标签、事实列、虚拟滚动的行、tiles 横条、预览（side / below / aside）、策略条、档位滑杆（PickerLevel.tsx）、动作栏。
+// 选中项、query、过滤和排序都在 omp：这边的指针操作发 select / activate / action，键盘（含搜索框打字、输入法）写进伪终端，
+// omp 回 `set p {query, order, selected, …}`。`modal:false` 是贴着输入框的 modeless 面板：不画遮罩、不抢输入框焦点、窗口失焦时隐藏。
+// `search:"list"` 把搜索放进列表的表头行（没有头一行）；`"bar"` 在列表旁放搜索药丸和范围圆钮；`flow:"up"` 从下往上排；
+// `layout:"tiles"` 是横条瓦片；`anchor:{caret}` 按 studio 输入框的光标水平定位；`preview:"aside"` 在锚定面板旁另起一张玻璃卡。
+// 不声明 terminal feature `window`：omp 仍发完整列表（这里不画占位、不发 range 事件）。
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { cleanGlyphs } from "../span-tokens.ts";
 import type {
   TspPickerAction,
@@ -24,12 +27,21 @@ import { TspSpans } from "../spans.tsx";
 import { TspChildren } from "../TspChildren.tsx";
 import { MarkedPlain, MarkedText } from "./MarkedText.tsx";
 import {
+  barCompletionOf,
   buildEntries,
+  caretAnchorOf,
   compactNumber,
   emptyCatalog,
+  lastTextFact,
   markHue,
   markInitials,
+  pickerFactText,
+  pickerFlow,
+  pickerModal,
+  pickerPreview,
+  pickerSearch,
   splitMonoLabel,
+  tileShortName,
   updateCatalog,
   visibleColumns,
   visibleRange,
@@ -46,6 +58,67 @@ const SKELETON_ROWS = 8;
 
 const isEscape = (a: TspPickerAction) => a.keys?.some((k) => k === "esc" || k === "escape") === true;
 
+const ASIDE_MIN_WIDTH = 240;
+const ASIDE_MAX_WIDTH = 320;
+const ASIDE_GAP = 12;
+const ASIDE_EDGE = 8;
+
+/** 当前任务的 studio 输入框（和过程区同一个 main / panel）：modeless / caret anchor / aside 都以它为参照。 */
+function composerOf(root: HTMLElement | null): { field: HTMLTextAreaElement; stack: HTMLElement } | null {
+  if (root === null) return null;
+  const panel = root.closest(".panel") ?? root.closest("main");
+  if (panel === null) return null;
+  const field = panel.querySelector<HTMLTextAreaElement>("[data-composer-input]");
+  const stack = field?.closest<HTMLElement>(".composer-stack") ?? null;
+  if (!field || !stack) return null;
+  if (field.getClientRects().length === 0 || stack.getClientRects().length === 0) return null;
+  return { field, stack };
+}
+
+/**
+ * 文本框里光标在屏幕上的横坐标（viewport）。用同字体同宽、同 padding 的镜像量到光标前的文字：
+ * textarea 没有原生的光标矩形，镜像和它一样按 pre-wrap 换行，量完立刻移除。
+ */
+function caretViewportX(field: HTMLTextAreaElement): number | null {
+  const pos = Math.max(0, Math.min(field.value.length, field.selectionStart ?? field.value.length));
+  const style = getComputedStyle(field);
+  const rect = field.getBoundingClientRect();
+  if (rect.width <= 0) return null;
+  const mirror = document.createElement("div");
+  mirror.setAttribute("aria-hidden", "true");
+  mirror.style.cssText =
+    "position:fixed;visibility:hidden;pointer-events:none;box-sizing:border-box;border:0;margin:0;top:0;left:0;";
+  mirror.style.left = `${rect.left}px`;
+  mirror.style.top = `${rect.top - field.scrollTop}px`;
+  mirror.style.width = `${field.clientWidth}px`;
+  mirror.style.whiteSpace = style.whiteSpace;
+  mirror.style.overflowWrap = style.overflowWrap;
+  mirror.style.wordBreak = style.wordBreak;
+  mirror.style.font = style.font;
+  mirror.style.fontFamily = style.fontFamily;
+  mirror.style.fontSize = style.fontSize;
+  mirror.style.fontWeight = style.fontWeight;
+  mirror.style.fontStyle = style.fontStyle;
+  mirror.style.lineHeight = style.lineHeight;
+  mirror.style.letterSpacing = style.letterSpacing;
+  mirror.style.textTransform = style.textTransform;
+  mirror.style.tabSize = style.tabSize;
+  mirror.style.padding = style.padding;
+  mirror.append(field.value.slice(0, pos));
+  const marker = document.createElement("span");
+  marker.style.display = "inline-block";
+  marker.style.width = "0";
+  marker.style.height = "1em";
+  mirror.append(marker);
+  document.body.append(mirror);
+  try {
+    const x = marker.getBoundingClientRect().left;
+    return Number.isFinite(x) ? x : null;
+  } finally {
+    mirror.remove();
+  }
+}
+
 export function Picker(props: NodeProps) {
   const { node, ctx } = props;
   const t = useT();
@@ -56,7 +129,12 @@ export function Picker(props: NodeProps) {
   const state = p.state ?? "ready";
   const actions = p.actions ?? [];
   const closeAction = actions.find(isEscape)?.id ?? "close";
-  const preview = p.preview ?? (size === "md" ? "none" : "side");
+  const preview = pickerPreview(p);
+  const modal = pickerModal(p);
+  const searchMode = pickerSearch(p);
+  const flow = pickerFlow(p);
+  const caretAnchor = caretAnchorOf(p);
+  const anchored = p.anchor !== undefined;
 
   const catalogRef = useRef<PickerCatalog>(emptyCatalog());
   const catalog = updateCatalog(catalogRef.current, p);
@@ -65,10 +143,10 @@ export function Picker(props: NodeProps) {
     total: contentHeight,
     rows,
   } = useMemo(
-    () => buildEntries(catalog.items, p.order, layout, p.density),
+    () => buildEntries(catalog.items, p.order, layout, p.density, flow),
     // 目录就地改：用三个补丁数组的引用 + order 判断变化。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [p.items, p.itemsAdd, p.itemsDel, p.order, layout, p.density],
+    [p.items, p.itemsAdd, p.itemsDel, p.order, layout, p.density, flow],
   );
 
   const send = (act: string, value?: string) =>
@@ -81,20 +159,35 @@ export function Picker(props: NodeProps) {
   const [viewport, setViewport] = useState(360);
   const [mainWidth, setMainWidth] = useState(640);
   const main = useRef<HTMLDivElement>(null);
+  const pickerRoot = useRef<HTMLDivElement>(null);
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const tileStrip = useRef<HTMLDivElement>(null);
+  const [hoveredTile, setHoveredTile] = useState<string | null>(null);
+  const [tileFit, setTileFit] = useState<"full" | "short" | "glyph">("full");
+  const [blurred, setBlurred] = useState(false);
+  const [caretPos, setCaretPos] = useState<{ left: number; width: number } | null>(null);
+  const [asideBox, setAsideBox] = useState<{
+    side: "left" | "right";
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+    hidden: boolean;
+  } | null>(null);
   useLayoutEffect(() => {
     const el = scroller.current;
     const mainEl = main.current;
-    if (!el || !mainEl) return;
+    if (!mainEl) return;
     const measure = () => {
-      setViewport(el.clientHeight);
+      if (el) setViewport(el.clientHeight);
       setMainWidth(mainEl.clientWidth);
     };
     measure();
     const ro = new ResizeObserver(measure);
-    ro.observe(el);
+    if (el) ro.observe(el);
     ro.observe(mainEl);
     return () => ro.disconnect();
-  }, []);
+  }, [layout]);
 
   // 选中项变了、布局变了：滚到最少需要的距离让它可见。
   const selected = p.selected ?? null;
@@ -111,15 +204,16 @@ export function Picker(props: NodeProps) {
   const columns = useMemo(() => visibleColumns(p.columns ?? [], mainWidth - 240), [p.columns, mainWidth]);
   const [from, to] = visibleRange(entries, scrollTop, viewport, OVERSCAN);
 
-  // 吸顶的分组头：窗口顶上那一行所属的组。
+  // 吸顶的分组头：窗口顶上那一行所属的组（flow up 的列表从底往上读，不吸顶）。
   const sticky = useMemo(() => {
+    if (flow === "up") return null;
     let current: PickerEntry | null = null;
     for (const e of entries) {
       if (e.top > scrollTop) break;
       if (e.kind === "group") current = e;
     }
     return current;
-  }, [entries, scrollTop]);
+  }, [entries, scrollTop, flow]);
 
   const lastClicked = useRef<string | null>(null);
   const lastActivated = useRef({ id: "", at: 0 });
@@ -141,6 +235,160 @@ export function Picker(props: NodeProps) {
     if (item.disabled === undefined) activate(item);
   };
 
+  // modeless：窗口失焦（或页面藏起来）时隐藏，回来再显示；不拿键盘焦点。
+  useEffect(() => {
+    if (modal) {
+      setBlurred(false);
+      return undefined;
+    }
+    const hide = () => setBlurred(true);
+    const show = () => setBlurred(false);
+    const onVisibility = () => setBlurred(document.hidden);
+    window.addEventListener("blur", hide);
+    window.addEventListener("focus", show);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("blur", hide);
+      window.removeEventListener("focus", show);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [modal]);
+
+  // caret anchor：贴着 studio 输入框的光标定位（水平夹在输入框范围内）；没有输入框就按没有 anchor 放。
+  useLayoutEffect(() => {
+    if (caretAnchor === null) {
+      setCaretPos((prev) => (prev === null ? prev : null));
+      return undefined;
+    }
+    const root = pickerRoot.current;
+    if (!root) return undefined;
+    let frame = 0;
+    const measure = () => {
+      frame = 0;
+      const composer = composerOf(root);
+      if (composer === null) {
+        setCaretPos((prev) => (prev === null ? prev : null));
+        return;
+      }
+      const rootRect = root.getBoundingClientRect();
+      const stackRect = composer.stack.getBoundingClientRect();
+      const width = Math.min(680, stackRect.width);
+      if (rootRect.width <= 0 || width <= 0) {
+        setCaretPos((prev) => (prev === null ? prev : null));
+        return;
+      }
+      const caretX = caretViewportX(composer.field) ?? stackRect.left;
+      const left = Math.max(stackRect.left, Math.min(caretX, stackRect.right - width)) - rootRect.left;
+      setCaretPos((prev) =>
+        prev !== null && Math.abs(prev.left - left) < 0.5 && Math.abs(prev.width - width) < 0.5
+          ? prev
+          : { left, width },
+      );
+    };
+    const schedule = () => {
+      if (frame !== 0) return;
+      frame = requestAnimationFrame(measure);
+    };
+    measure();
+    const ro = new ResizeObserver(schedule);
+    ro.observe(root);
+    const composer = composerOf(root);
+    if (composer !== null) {
+      ro.observe(composer.field);
+      ro.observe(composer.stack);
+    }
+    window.addEventListener("resize", schedule);
+    document.addEventListener("selectionchange", schedule);
+    return () => {
+      if (frame !== 0) cancelAnimationFrame(frame);
+      ro.disconnect();
+      window.removeEventListener("resize", schedule);
+      document.removeEventListener("selectionchange", schedule);
+    };
+    // p / node 变化时重新量（输入框里的光标移动由 selectionchange 触发）。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [caretAnchor, node, p, ctx.taskId]);
+
+  // preview aside：锚定面板旁的玻璃卡，放自由空间多的一侧、和面板同高；放不下 / 没有子节点时隐藏（子节点仍挂着）。
+  const asideActive = preview === "aside" && anchored;
+  useLayoutEffect(() => {
+    if (!asideActive) {
+      setAsideBox((prev) => (prev === null ? prev : null));
+      return undefined;
+    }
+    const root = pickerRoot.current;
+    const sheet = sheetRef.current;
+    if (!root || !sheet) return undefined;
+    const measure = () => {
+      // 用 offset*（不受弹入动画 transform 影响）量面板在实际布局里的位置。
+      const rootWidth = root.clientWidth;
+      const sheetLeft = sheet.offsetLeft;
+      const sheetTop = sheet.offsetTop;
+      const sheetWidth = sheet.offsetWidth;
+      const sheetHeight = sheet.offsetHeight;
+      if (rootWidth <= 0 || sheetWidth <= 0) {
+        setAsideBox((prev) => (prev === null ? prev : null));
+        return;
+      }
+      const spaceLeft = sheetLeft - ASIDE_GAP - ASIDE_EDGE;
+      const spaceRight = rootWidth - (sheetLeft + sheetWidth) - ASIDE_GAP - ASIDE_EDGE;
+      const right = spaceRight >= spaceLeft;
+      const room = Math.max(0, right ? spaceRight : spaceLeft);
+      const width = Math.min(ASIDE_MAX_WIDTH, room);
+      const hidden = node.c.length === 0 || width < ASIDE_MIN_WIDTH;
+      const top = sheetTop;
+      const height = sheetHeight;
+      const leftWanted = right ? sheetLeft + sheetWidth + ASIDE_GAP : sheetLeft - ASIDE_GAP - width;
+      const left = Math.max(ASIDE_EDGE, Math.min(leftWanted, rootWidth - ASIDE_EDGE - width));
+      const side = right ? "right" : "left";
+      setAsideBox((prev) =>
+        prev !== null &&
+        prev.side === side &&
+        prev.hidden === hidden &&
+        Math.abs(prev.left - left) < 0.5 &&
+        Math.abs(prev.top - top) < 0.5 &&
+        Math.abs(prev.width - width) < 0.5 &&
+        Math.abs(prev.height - height) < 0.5
+          ? prev
+          : { side, left, top, width, height, hidden },
+      );
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(root);
+    ro.observe(sheet);
+    window.addEventListener("resize", measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asideActive, node, p, caretPos]);
+
+  // tiles：太窄时先换成短名，再只剩图标（规范 tiles 的三档）。
+  useLayoutEffect(() => {
+    if (layout !== "tiles") return undefined;
+    const strip = tileStrip.current;
+    if (!strip) return undefined;
+    const measure = () => {
+      const width = strip.clientWidth;
+      let next: "full" | "short" | "glyph" = "glyph";
+      for (const mode of ["full", "short", "glyph"] as const) {
+        strip.dataset["fit"] = mode;
+        if (strip.scrollWidth <= width + 1) {
+          next = mode;
+          break;
+        }
+      }
+      setTileFit((prev) => (prev === next ? prev : next));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(strip);
+    return () => ro.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layout, entries, p.columns, mainWidth]);
+
   const hasCurrent = (p.current?.length ?? 0) > 0;
   const current = new Set(p.current ?? []);
   const query = p.query ?? null;
@@ -156,7 +404,9 @@ export function Picker(props: NodeProps) {
   const noQuery = (query ?? "").trim() === "";
   const emptyState = state === "ready" && rows === 0;
   const tabAction = actions.find((a) => a.keys?.includes("tab"));
-  const listSearch = p.search === "list";
+  const listSearch = searchMode === "list";
+  const barSearch = searchMode === "bar";
+  const noSearch = searchMode === "none";
   const rail = p.scopeStyle === "rail" && scopes.length > 0;
   const headActions = actions.filter((a) => a.head === true);
   const barActions = actions.filter((a) => a.head !== true);
@@ -168,7 +418,8 @@ export function Picker(props: NodeProps) {
         ))}
       </span>
     ) : null;
-  const showColHead = columns.some((c) => (c.head ?? "") !== "") && state === "ready" && !emptyState;
+  const showColHead =
+    layout !== "tiles" && columns.some((c) => (c.head ?? "") !== "") && state === "ready" && !emptyState;
   const colHeads = (
     <>
       {columns.map((c) => (
@@ -181,7 +432,7 @@ export function Picker(props: NodeProps) {
   );
   const searchLabel = p.placeholder ?? t("tspi.searchPlaceholder", { noun });
   const search =
-    query !== null ? (
+    searchMode === "none" || barSearch ? null : query !== null ? (
       <div className="tspi-pk-search">
         {query === "" ? (
           <>
@@ -195,13 +446,158 @@ export function Picker(props: NodeProps) {
             {query.slice(cursor)}
           </span>
         )}
-        <TerminalInput ctx={ctx} autoFocus label={searchLabel} />
+        {modal ? <TerminalInput ctx={ctx} autoFocus label={searchLabel} /> : null}
       </div>
-    ) : (
+    ) : modal ? (
       <div className="tspi-pk-search tspi-pk-nosearch">
         <TerminalInput ctx={ctx} autoFocus label={p.title ?? noun} />
       </div>
+    ) : null;
+
+  const selectedItem = selected === null ? undefined : catalog.items.get(selected);
+  const tileColumns = p.columns ?? [];
+  const tileItems = layout === "tiles" ? entries.flatMap((entry) => (entry.kind === "row" ? [entry.item] : [])) : [];
+  const tileLit =
+    (hoveredTile === null ? undefined : tileItems.find((item) => item.id === hoveredTile)) ??
+    tileItems.find((item) => item.id === selected) ??
+    tileItems[0];
+  const tileLitShort = tileLit === undefined ? "" : tileShortName(tileLit, tileColumns);
+  const activeScope = scopes.find((scope) => scope.id === p.scope);
+  const barQuery = query ?? "";
+  const barSuffix = barQuery !== "" ? barCompletionOf(p.completion, selectedItem) : undefined;
+  const pillFact = selectedItem === undefined ? "" : lastTextFact(selectedItem, tileColumns);
+  const pillMeta =
+    selectedItem !== undefined ? pillFact : activeScope?.count !== undefined ? activeScope.count.toLocaleString() : "";
+  const activeScopeHasLead =
+    activeScope !== undefined &&
+    (activeScope.icon !== undefined || activeScope.mark !== undefined || activeScope.dot !== undefined);
+  const selectedHasLead =
+    selectedItem !== undefined &&
+    (selectedItem.icon !== undefined || selectedItem.mark !== undefined || selectedItem.dot !== undefined);
+  const pillLead =
+    activeScope !== undefined && activeScopeHasLead ? (
+      <Lead icon={activeScope.icon} mark={activeScope.mark} dot={activeScope.dot} />
+    ) : selectedItem !== undefined && selectedHasLead ? (
+      <Lead icon={selectedItem.icon} mark={selectedItem.mark} dot={selectedItem.dot} />
+    ) : (
+      <TspIcon name="search" size={14} />
     );
+  const barSearchNode = barSearch ? (
+    <div className={`tspi-pk-barsearch ${flow === "up" ? "at-bottom" : "at-top"}`}>
+      <div className="tspi-pk-search tspi-pk-pill">
+        <span className="tspi-pk-pill-ic">{pillLead}</span>
+        {barQuery === "" ? (
+          <>
+            <span className="caret" />
+            <span className="ph">{cleanGlyphs(searchLabel)}</span>
+          </>
+        ) : (
+          <span className="q">
+            {barQuery.slice(0, cursor)}
+            <span className="caret" />
+            {barQuery.slice(cursor)}
+            {barSuffix !== undefined ? <span className="tspi-pk-pill-completion">{barSuffix}</span> : null}
+          </span>
+        )}
+        {pillMeta !== "" ? <span className="tspi-pk-pill-meta">{pillMeta}</span> : null}
+        {modal ? <TerminalInput ctx={ctx} autoFocus label={searchLabel} /> : null}
+      </div>
+      {scopes.length > 0 ? (
+        <div className="tspi-pk-scopebtns" role="tablist">
+          {scopes.map((scope) => {
+            const label = plainText(scope.label);
+            const hasLead = scope.icon !== undefined || scope.mark !== undefined || scope.dot !== undefined;
+            const disabled = scope.disabled !== undefined;
+            const tip =
+              typeof scope.disabled === "string"
+                ? scope.disabled
+                : scope.count !== undefined
+                  ? `${label} · ${scope.count.toLocaleString()}`
+                  : label;
+            return (
+              <button
+                type="button"
+                key={scope.id}
+                role="tab"
+                aria-selected={scope.id === p.scope}
+                aria-label={label}
+                aria-disabled={disabled || undefined}
+                className={["tspi-pk-scopebtn", scope.id === p.scope ? "on" : "", disabled ? "dis" : ""]
+                  .filter(Boolean)
+                  .join(" ")}
+                title={tip}
+                data-v={scope.id}
+                onClick={() => send("scope", scope.id)}
+              >
+                {hasLead ? (
+                  <Lead icon={scope.icon} mark={scope.mark} dot={scope.dot} />
+                ) : (
+                  <span>{[...label][0] ?? "·"}</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+    </div>
+  ) : null;
+  const tilesNode =
+    layout === "tiles" && state === "ready" && !emptyState ? (
+      <div className="tspi-pk-tiles-wrap">
+        <div className="tspi-pk-tiles" ref={tileStrip} data-fit={tileFit} role="listbox">
+          {tileItems.map((item) => {
+            const off = item.disabled !== undefined;
+            const short = tileShortName(item, tileColumns);
+            const otherFacts = tileColumns.slice(1).flatMap((column) => {
+              const text = pickerFactText(item, column);
+              return text === "" ? [] : [{ column, text }];
+            });
+            return (
+              <button
+                type="button"
+                key={item.id}
+                className={["tspi-pk-tile", selected === item.id ? "sel" : "", off ? "off" : ""]
+                  .filter(Boolean)
+                  .join(" ")}
+                role="option"
+                aria-selected={selected === item.id}
+                aria-disabled={off || undefined}
+                data-v={item.id}
+                title={typeof item.disabled === "string" ? item.disabled : item.title}
+                onMouseEnter={() => setHoveredTile(item.id)}
+                onMouseLeave={() => setHoveredTile((current) => (current === item.id ? null : current))}
+                onClick={() => clickRow(item)}
+                onDoubleClick={() => dblClickRow(item)}
+              >
+                <span className="tspi-pk-tile-ic">
+                  <Lead icon={item.icon} mark={item.mark} dot={item.dot} />
+                </span>
+                <span className="tspi-pk-tile-label">
+                  <MarkedText text={item.label} hits={p.hits?.[item.id] ?? item.hits} />
+                </span>
+                <span className="tspi-pk-tile-short">{short}</span>
+                {otherFacts.map(({ column, text }) => (
+                  <span key={column.id} className={`tspi-pk-tile-fact f-${column.format ?? "text"}`}>
+                    {text}
+                  </span>
+                ))}
+              </button>
+            );
+          })}
+        </div>
+        {tileLit !== undefined ? (
+          <div className="tspi-pk-tile-desc">
+            {tileLitShort !== "" ? <span className="short">{tileLitShort}</span> : null}
+            {tileLit.detail !== undefined ? (
+              <span className="detail">
+                <TspSpans text={tileLit.detail} />
+              </span>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    ) : null;
+  const showHead = p.title !== undefined || (!listSearch && !barSearch) || (barSearch && actions.length > 0);
 
   const classes = [
     "tspi-picker",
@@ -214,27 +610,47 @@ export function Picker(props: NodeProps) {
     p.title === undefined ? "no-title" : "",
     query === null ? "no-query" : "",
     listSearch ? "srch-list" : "",
+    barSearch ? "srch-bar" : "",
+    noSearch ? "srch-none" : "",
+    flow === "up" ? "fl-up" : "",
+    modal ? "" : "modeless",
+    !modal && blurred ? "is-blurred" : "",
     p.density === "snug" ? "dn-snug" : "",
     p.anchor === "composer" ? "anc-composer" : "",
+    caretAnchor !== null && caretPos !== null ? "anc-caret" : "",
+    asideActive ? "has-aside" : "",
   ]
     .filter(Boolean)
     .join(" ");
+  const rootDom = nodeDomProps(props, classes, { pointer: false, noTitle: true });
+  const rootStyle = {
+    ...rootDom.style,
+    ...(caretPos !== null
+      ? ({ "--tspi-caret-left": `${caretPos.left}px`, "--tspi-caret-w": `${caretPos.width}px` } as Record<
+          string,
+          string
+        >)
+      : {}),
+  } as React.CSSProperties;
 
   return (
-    <div {...nodeDomProps(props, classes, { pointer: false, noTitle: true })}>
-      <div className="tspi-pk-dim" aria-hidden="true" onClick={() => send(closeAction)} />
+    <div {...rootDom} ref={pickerRoot} style={rootStyle}>
+      {modal ? <div className="tspi-pk-dim" aria-hidden="true" onClick={() => send(closeAction)} /> : null}
       <div
+        ref={sheetRef}
         className={`tspi-pk-sheet f-${p.focus ?? "list"}`}
         role="dialog"
-        aria-modal="true"
+        aria-modal={modal || undefined}
         aria-label={p.title ?? noun}
         // 点面板里的按钮不要把焦点从搜索框抢走（键盘一直归 omp）。
         onMouseDown={(e) => {
           if ((e.target as HTMLElement).closest("input,textarea") === null) e.preventDefault();
         }}
       >
-        {/* search:"list" 没有头一行（搜索在列表的表头行里、没有计数和 Esc）；omp 只在出错时给标题，这时仍画出标题和错误。 */}
-        {!listSearch || p.title !== undefined ? (
+        {modal && noSearch ? <TerminalInput ctx={ctx} autoFocus label={p.title ?? noun} /> : null}
+        {/* search:"list" 没有头一行（搜索在列表的表头行里、没有计数和 Esc）；search:"bar" 没有标题也没有动作时同样没有头一行；
+            omp 只在出错时给标题，这时仍画出标题和错误。 */}
+        {showHead ? (
           <div className="tspi-pk-head">
             <span className="tspi-pk-ic">
               <TspIcon name={p.icon ?? "list"} size={16} />
@@ -249,7 +665,7 @@ export function Picker(props: NodeProps) {
                 ) : null}
               </div>
             ) : null}
-            {listSearch ? <span className="grow" /> : search}
+            {listSearch || barSearch || noSearch ? <span className="grow" /> : search}
             {listSearch ? null : <span className="tspi-pk-count">{countText}</span>}
             {listSearch && rail ? null : headButtons}
             {listSearch || actions.some(isEscape) ? null : (
@@ -261,7 +677,7 @@ export function Picker(props: NodeProps) {
         ) : null}
 
         <div className="tspi-pk-body">
-          {scopes.length > 0 ? (
+          {scopes.length > 0 && !barSearch ? (
             <Scopes
               scopes={scopes}
               active={p.scope}
@@ -302,7 +718,11 @@ export function Picker(props: NodeProps) {
                 </div>
               ) : null}
 
-              {state === "ready" && !emptyState ? (
+              {barSearch && flow !== "up" ? barSearchNode : null}
+
+              {layout === "tiles" ? (
+                tilesNode
+              ) : state === "ready" && !emptyState ? (
                 <div className="tspi-pk-list">
                   {sticky?.kind === "group" ? (
                     <div className="tspi-pk-sticky tspi-pk-row grp">
@@ -404,9 +824,10 @@ export function Picker(props: NodeProps) {
                   ) : null}
                 </div>
               ) : null}
+              {barSearch && flow === "up" ? barSearchNode : null}
             </div>
 
-            {preview !== "none" ? (
+            {preview === "side" || preview === "below" ? (
               <div className="tspi-pk-pv">
                 {node.c.length === 0 ? (
                   <span className="tspi-pk-pv-empty">{t("tspi.nothingToPreview")}</span>
@@ -468,6 +889,30 @@ export function Picker(props: NodeProps) {
           </div>
         ) : null}
       </div>
+      {asideActive ? (
+        <aside
+          className="tspi-pk-aside"
+          aria-hidden={asideBox === null || asideBox.hidden ? true : undefined}
+          data-hidden={asideBox === null || asideBox.hidden ? "" : undefined}
+          data-side={asideBox?.side}
+          style={
+            asideBox !== null && !asideBox.hidden
+              ? {
+                  left: asideBox.left,
+                  top: asideBox.top,
+                  width: asideBox.width,
+                  height: asideBox.height,
+                }
+              : undefined
+          }
+        >
+          {node.c.length === 0 ? null : (
+            <div className="tspi-pk-aside-slot">
+              <TspChildren node={node} ctx={ctx} />
+            </div>
+          )}
+        </aside>
+      ) : null}
     </div>
   );
 }

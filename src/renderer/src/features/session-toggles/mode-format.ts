@@ -39,6 +39,8 @@ export function modeChipLabel(t: TFunction, mode: TaskMode): string {
       return t("modes.name.prewalk");
     case "vibe":
       return t("modes.name.vibe");
+    case "precise":
+      return t("modes.name.precise");
     case "loop": {
       if (mode.state === "paused") return t("modes.name.loopPaused");
       const { limit } = mode;

@@ -1,7 +1,7 @@
 // lastAnswerText（shared/tsp/last-answer.ts）：从 TSP 文档取最后一条助手消息的正文。
 import { describe, expect, it } from "vitest";
 import { applyMessage, createDocument, type TspDocument } from "../src/shared/tsp/document.ts";
-import { answerNodeIds, answerText, lastAnswerText } from "../src/shared/tsp/last-answer.ts";
+import { answerActionsVisible, answerNodeIds, answerText, lastAnswerText } from "../src/shared/tsp/last-answer.ts";
 import { loadTspFixture, tspDocMessages } from "./tsp-fixtures.ts";
 
 function replay(name: string): TspDocument {
@@ -66,6 +66,46 @@ describe("lastAnswerText", () => {
     expect(lastAnswerText(createDocument())).toBeNull();
     expect(lastAnswerText(synthetic([add("u", "main", "col", { role: "omp.user" })]))).toBeNull();
   });
+
+  it("被中断的助手消息带正文时返回这段截断正文（omp /copy 的 getLastAssistantText 语义）", () => {
+    const doc = synthetic([
+      add("a1", "main", "col", { role: "omp.assistant" }),
+      add("a1.t", "a1", "md", { text: "完整回答" }),
+      add("a2", "main", "col", { role: "omp.assistant", interrupted: true }),
+      add("a2.t", "a2", "md", { text: "说到一半" }),
+    ]);
+    expect(lastAnswerText(doc)).toBe("说到一半");
+  });
+
+  it("被中断的助手消息没有正文时不回退到更早的完整回答（返回 null，避免把截断的一轮当成完整结果）", () => {
+    const doc = synthetic([
+      add("a1", "main", "col", { role: "omp.assistant" }),
+      add("a1.t", "a1", "md", { text: "完整回答" }),
+      add("a2", "main", "col", { role: "omp.assistant", interrupted: true }),
+      add("a2.k", "a2", "col", { role: "omp.thinking" }),
+      add("a2.k.m", "a2.k", "md", { text: "想到一半" }),
+    ]);
+    expect(lastAnswerText(doc)).toBeNull();
+  });
+
+  it("被中断的空助手消息也不回退到更早的完整回答", () => {
+    const doc = synthetic([
+      add("a1", "main", "col", { role: "omp.assistant" }),
+      add("a1.t", "a1", "md", { text: "完整回答" }),
+      add("a2", "main", "col", { role: "omp.assistant", interrupted: true }),
+    ]);
+    expect(lastAnswerText(doc)).toBeNull();
+  });
+
+  it("被中断之后又有完整回答时取新的完整回答", () => {
+    const doc = synthetic([
+      add("a1", "main", "col", { role: "omp.assistant", interrupted: true }),
+      add("a1.t", "a1", "md", { text: "说到一半" }),
+      add("a2", "main", "col", { role: "omp.assistant" }),
+      add("a2.t", "a2", "md", { text: "新的完整回答" }),
+    ]);
+    expect(lastAnswerText(doc)).toBe("新的完整回答");
+  });
 });
 
 describe("answerText / answerNodeIds（每轮用量行上的复制回答：复制所在那条助手消息）", () => {
@@ -86,5 +126,22 @@ describe("answerText / answerNodeIds（每轮用量行上的复制回答：复�
     expect(answerText(surface, "a2")).toBe("");
     expect(answerText(surface, "a3")).toBe("第二轮\n\n的回答");
     expect(answerNodeIds(surface, "a3")).toEqual(["a3.t0", "a3.t1"]);
+  });
+
+  it("被中断的回复带正文时可复制 / 分叉，复制的是截断正文；没有正文时不可用；完整回复照旧", () => {
+    const doc = synthetic([
+      add("a1", "main", "col", { role: "omp.assistant", interrupted: true }),
+      add("a1.t", "a1", "md", { text: "截断正文" }),
+      add("a2", "main", "col", { role: "omp.assistant", interrupted: true }),
+      add("a2.k", "a2", "col", { role: "omp.thinking" }),
+      add("a2.k.m", "a2.k", "md", { text: "只有思考" }),
+      add("a3", "main", "col", { role: "omp.assistant" }),
+    ]);
+    const surface = doc.surfaces.get("s:1")!;
+    expect(answerText(surface, "a1")).toBe("截断正文");
+    expect(answerActionsVisible(surface.nodes.get("a1"), surface, "a1")).toBe(true);
+    expect(answerActionsVisible(surface.nodes.get("a2"), surface, "a2")).toBe(false);
+    expect(answerActionsVisible(surface.nodes.get("a3"), surface, "a3")).toBe(true);
+    expect(answerActionsVisible(undefined, undefined, "missing")).toBe(true);
   });
 });

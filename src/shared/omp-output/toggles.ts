@@ -199,6 +199,54 @@ export function listModelPresets(value: unknown): ModelPresetSummary[] {
   return presets.sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** 预设下拉里"无预设"选项的值（预设名可以是任意字符串，所以给预设项加前缀区分）。 */
+export const NO_MODEL_PRESET = "none";
+export function modelPresetOptionValue(name: string): string {
+  return `preset:${name}`;
+}
+export function modelPresetOptionName(value: string): string | null {
+  return value.startsWith("preset:") ? value.slice("preset:".length) : null;
+}
+
+export interface ModelPresetSelection {
+  /** 配置 modelPreset 指向、且仍存在的预设名；没有或缺失时为 null。 */
+  current: string | null;
+  /** modelPreset 指向但 modelPresets 里没有的名字（已删除/写错）；否则 null。 */
+  missing: string | null;
+  /** 下拉当前值：存在的当前预设或缺失名字 = preset:<名字>；无预设 = NO_MODEL_PRESET。 */
+  value: string;
+}
+
+/**
+ * 当前默认预设状态（配置 modelPreset）：没有/已 clear 是"无预设"；指向已不存在的预设时单独标出（新会话按配置角色），
+ * 下拉当前值保留那个名字（下拉里作为缺失项显示），选"无预设"即可清掉它。
+ */
+export function modelPresetSelection(
+  modelPreset: unknown,
+  presets: readonly ModelPresetSummary[],
+): ModelPresetSelection {
+  const name = typeof modelPreset === "string" && modelPreset !== "" ? modelPreset : null;
+  if (name === null) return { current: null, missing: null, value: NO_MODEL_PRESET };
+  if (presets.some((preset) => preset.name === name)) {
+    return { current: name, missing: null, value: modelPresetOptionValue(name) };
+  }
+  return { current: null, missing: name, value: modelPresetOptionValue(name) };
+}
+
+/** 预设下拉选中某一项之后要做的事：无预设 → clear，存在的预设 → switch，缺失项/未知值不动作。 */
+export type ModelPresetChoice = { kind: "clear" } | { kind: "switch"; name: string } | { kind: "none" };
+
+export function modelPresetChoice(
+  value: string,
+  selection: ModelPresetSelection,
+  presets: readonly ModelPresetSummary[],
+): ModelPresetChoice {
+  if (value === NO_MODEL_PRESET) return { kind: "clear" };
+  const name = modelPresetOptionName(value);
+  if (name === null || name === selection.missing || !presetRefUsable(name)) return { kind: "none" };
+  return presets.some((preset) => preset.name === name) ? { kind: "switch", name } : { kind: "none" };
+}
+
 /** 新预设名能不能交给 `/modelpreset save`（和 omp-output/index.ts 的 PRESET_NEW 同一规则：字母开头，之后字母数字 _ -）。 */
 export function presetNameUsable(name: string): boolean {
   return /^[A-Za-z][A-Za-z0-9_-]{0,99}$/.test(name);

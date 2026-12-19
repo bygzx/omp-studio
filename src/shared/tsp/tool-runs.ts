@@ -154,6 +154,19 @@ export function sameToolRuns(a: readonly ToolRun[], b: readonly ToolRun[]): bool
 /** 还在跑的工具卡状态。 */
 export const LIVE_TOOL_STATUSES: ReadonlySet<string> = new Set(["pending", "running"]);
 
+export type ToolEndStatus = "pending" | "running" | "done" | "error" | "cancelled";
+
+/**
+ * 工具卡的最终状态：`expired` 的调用已经结束（即使 omp 报的 status 还在跑，也按 done 画，不让它继续转）；
+ * 进程不在了时还在跑的画成已取消（和 `/jobs kill` 之后 omp 自己画的一样）；其它状态不变。
+ */
+export function toolEndStatus(reported: ToolEndStatus, expired: boolean, ended: boolean): ToolEndStatus {
+  if (reported !== "running" && reported !== "pending") return reported;
+  if (expired) return "done";
+  if (ended) return "cancelled";
+  return reported;
+}
+
 /** 用户点组头时记下的：当时的默认展开状态（basis）和点成了什么。 */
 export interface RunFold {
   readonly basis: boolean;

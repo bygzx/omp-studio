@@ -8,6 +8,7 @@ import { appendFileSync, mkdirSync, readdirSync, unlinkSync } from "node:fs";
 import { appendFile } from "node:fs/promises";
 import path from "node:path";
 import { formatWithOptions } from "node:util";
+import { redactSecretCandidates } from "../../shared/tsp/secret-paste.ts";
 
 export const RETAIN_DAYS = 14;
 const FILE_PATTERN = /^main-(\d{4}-\d{2}-\d{2})\.log$/;
@@ -43,7 +44,7 @@ export function createRedactor({ home, user }: RedactContext): (text: string) =>
     let out = text;
     if (homePattern) out = out.replace(homePattern, "~");
     if (userPattern) out = out.replace(userPattern, "<user>");
-    return out
+    out = out
       .replace(/(https?:\/\/[^\s?#"'<>]+)\?[^\s"'<>]*/g, "$1?<redacted>")
       .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/g, "$1 <redacted>")
       .replace(/\bsk-[A-Za-z0-9_-]{8,}/g, "sk-<redacted>")
@@ -51,6 +52,7 @@ export function createRedactor({ home, user }: RedactContext): (text: string) =>
         /\b([A-Za-z_-]*(?:api[_-]?key|token|secret|password|authorization)[A-Za-z_-]*)(["']?\s*[:=]\s*["']?)(?!<redacted>|Bearer\s|Basic\s)[^\s"',;&]+/gi,
         "$1$2<redacted>",
       );
+    return redactSecretCandidates(out);
   };
 }
 

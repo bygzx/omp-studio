@@ -5,7 +5,10 @@
 // - `omp.composer.context`（meter）：`p.value` 0..1，`p.total` 窗口（如 "1M"），`p.title` 如
 //   "Context 1% used\n8.7K of 1M tokens\nAuto-compact at 90%"。
 // - `omp.composer.model`（row，点击 action `status.model` 打开模型选择器）：子孙里有一个 text（模型显示名）和一个
-//   `omp.composer.model.effort`（`p.level`，点击 action `thinking.cycle`，等于 ⇧⇥）。
+//   `omp.composer.model.effort`（`p.level` / `p.levels`，点击 action `thinking.cycle`，等于 ⇧⇥）。
+// - `statusLine.compactThinkingLevel: false`（omp 19.8 实测，fixtures/tsp/modes-19-8.jsonl）时模型条里没有 effort，
+//   而是单独一行 `omp.composer.effort`（row，点击 action `thinking.cycle`），唯一子节点是 `effort`，档位和可选列表在它上面
+//   （`p.level` / `p.levels`；persistent 时不渲染 level 文字，只有 glyph）。
 // - `omp.composer.usage`（text）：`p.text` 如 "$0.00 (+0.02) ↓"，`p.title` 如 "Session cost $0.00 (+0.02) ↓"。订阅登录的模型
 //   omp 不写 `$`：花费前面是订阅记号（"S0.44"，nerd 字形时是一个图标加空格），还没花费时只有 "(sub)"（omp 18.12.6 `formatBillingSummary`）。
 //   第一个数是主会话自己的花费（omp 用会话总花费减去子代理的），括号里的 `(+0.02)` 是子代理（整棵子代理树）的花费
@@ -25,7 +28,10 @@ import {
 
 export const COMPOSER_ROLE = "omp.editor";
 const MODEL_ROLE = "omp.composer.model";
+/** 紧凑档位（默认 `statusLine.compactThinkingLevel: true`）：模型条里的 effort 节点本身带 role 和 action。 */
 const EFFORT_ROLE = "omp.composer.model.effort";
+/** 非紧凑档位（`statusLine.compactThinkingLevel: false`）：单独一行带 role 和 action，档位在子 effort 节点上。 */
+const EFFORT_ROW_ROLE = "omp.composer.effort";
 const CONTEXT_ROLE = "omp.composer.context";
 const USAGE_ROLE = "omp.composer.usage";
 
@@ -52,8 +58,10 @@ export interface TspContextInfo {
 export interface TspComposerInfo {
   /** 模型显示名（如 "DeepSeek V4 Flash"）。 */
   modelName: string | null;
-  /** omp 的思考强度原文：off / minimal / … / max，还有 TaskState 没有的 auto。 */
+  /** omp 的思考强度原文：off / minimal / … / max / persistent，还有 TaskState 没有的 auto。 */
   effort: string | null;
+  /** omp 给的可选档位（effort 节点的 `p.levels`，含 off / auto）；旧 omp 没有 levels 字段时为 null。 */
+  effortLevels: string[] | null;
   context: TspContextInfo | null;
   /** 美元；"$0.00 (+0.02) ↓" 取第一个数（主会话自己的花费）。 */
   cost: number | null;
@@ -82,6 +90,31 @@ export interface TspPicker {
 
 /** `/fast` 打开时 omp 在模型名后面加一个闪电图标 span（Nerd Font U+F0E7，样式含 `icon`；实测 sonnet-5-5 的 /fast on / off）。 */
 const FAST_ICON = "\uF0E7";
+
+interface EffortNode {
+  /** 带 role / action 的节点：紧凑时是 effort 本身，非紧凑时是包着子 effort 的 row（`thinking.cycle` 的目标）。 */
+  target: DocNode;
+  /** 带 `p.level` / `p.levels` 的 effort 节点（紧凑时和 target 是同一个）。 */
+  glyph: DocNode;
+}
+
+/** 两种输入框结构里找思考强度：紧凑的 `omp.composer.model.effort` 优先，否则非紧凑的 `omp.composer.effort` 行。 */
+function findEffortNode(surface: DocSurface, card: DocNode): EffortNode | null {
+  const compact = findNode(surface, (node) => nodeRole(node) === EFFORT_ROLE, card.id);
+  if (compact) return { target: compact, glyph: compact };
+  const row = findNode(surface, (node) => nodeRole(node) === EFFORT_ROW_ROLE, card.id);
+  if (!row) return null;
+  const glyph = findNode(surface, (node) => node.k === "effort", row.id);
+  if (glyph) return { target: row, glyph };
+  return row.k === "effort" ? { target: row, glyph: row } : null;
+}
+
+/** effort 节点的 `p.levels`（可选档位原文）；没有或不是字符串数组时为 null。 */
+function effortLevelsOf(node: DocNode | null): string[] | null {
+  const raw = node?.p.levels;
+  if (!Array.isArray(raw)) return null;
+  return raw.filter((entry): entry is string => typeof entry === "string");
+}
 
 /** 模型名节点的 spans：名字取非图标 span，闪电图标 = fast 开着。 */
 function modelNameParts(node: DocNode): { name: string; fast: boolean } {
@@ -168,16 +201,17 @@ export function deriveComposerInfo(doc: TspDocument): TspComposerInfo | null {
   const nameNode = modelNode
     ? findNode(surface, (node) => node.k === "text" && node.id !== modelNode.id, modelNode.id)
     : null;
-  const effortNode = findNode(surface, (node) => nodeRole(node) === EFFORT_ROLE, card.id);
+  const effortNode = findEffortNode(surface, card);
   const contextNode = findNode(surface, (node) => nodeRole(node) === CONTEXT_ROLE, card.id);
   const usageNode = findNode(surface, (node) => nodeRole(node) === USAGE_ROLE, card.id);
   const name = nameNode ? modelNameParts(nameNode) : { name: "", fast: false };
-  const level = effortNode?.p.level;
+  const level = effortNode?.glyph.p.level;
   const usageText = usageNode ? plainText(usageNode) || String(usageNode.p.title ?? "") : null;
   return {
     modelName: name.name === "" ? null : name.name,
     fast: name.fast,
     effort: typeof level === "string" ? level : null,
+    effortLevels: effortLevelsOf(effortNode?.glyph ?? null),
     context: contextNode ? parseContextMeter(contextNode.p) : null,
     cost: usageText === null ? null : parseCost(usageText),
     subagentCost: usageText === null ? null : parseSubagentCost(usageText),
@@ -192,7 +226,7 @@ export function findComposerTargets(doc: TspDocument): TspComposerTargets | null
   return {
     sf: surface.id,
     model: findNode(surface, (node) => nodeRole(node) === MODEL_ROLE, card.id)?.id ?? null,
-    effort: findNode(surface, (node) => nodeRole(node) === EFFORT_ROLE, card.id)?.id ?? null,
+    effort: findEffortNode(surface, card)?.target.id ?? null,
     context: findNode(surface, (node) => nodeRole(node) === CONTEXT_ROLE, card.id)?.id ?? null,
   };
 }

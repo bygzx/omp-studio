@@ -30,7 +30,7 @@ const add = (id: string, parent: string, k: string, p: Record<string, unknown> =
   ["add", id, parent, null, { id, k, p }] as const;
 
 /** 只有输入框卡片的 omp 文档：模型名 + 思考强度节点（`p.level` 是 omp 显示的档位原文）。 */
-function composerDoc(level: string): TspDocument {
+function composerDoc(level: string, levels?: readonly string[]): TspDocument {
   const doc = createDocument();
   applyMessage(doc, { verb: "o", body: { id: "s:1", mode: "inline", title: "omp", role: "omp.session" } } as never);
   applyMessage(doc, {
@@ -43,7 +43,11 @@ function composerDoc(level: string): TspDocument {
         add("ed", "dock", "col", { role: "omp.editor" }),
         add("m", "ed", "row", { role: "omp.composer.model" }),
         add("m/name", "m", "text", { text: flash.name }),
-        add("m/effort", "m", "dot", { role: "omp.composer.model.effort", level }),
+        add("m/effort", "m", "dot", {
+          role: "omp.composer.model.effort",
+          level,
+          ...(levels === undefined ? {} : { levels }),
+        }),
       ],
     },
   } as never);
@@ -56,10 +60,33 @@ function showLevel(doc: TspDocument, level: string): void {
   applyMessage(doc, { verb: "f", body: { sf: "s:1", s: frame, ops: [["set", "m/effort", { level }]] } } as never);
 }
 
+/** 非紧凑结构（statusLine.compactThinkingLevel=false）：omp.composer.effort 行 + 子 effort 节点。 */
+function effortRowDoc(level: string, levels: readonly string[]): TspDocument {
+  const doc = createDocument();
+  applyMessage(doc, { verb: "o", body: { id: "s:1", mode: "inline", title: "omp", role: "omp.session" } } as never);
+  applyMessage(doc, {
+    verb: "f",
+    body: {
+      sf: "s:1",
+      s: 1,
+      ops: [
+        add("dock", "s:1", "col"),
+        add("ed", "dock", "col", { role: "omp.editor" }),
+        add("m", "ed", "row", { role: "omp.composer.model" }),
+        add("m/name", "m", "text", { text: flash.name }),
+        add("e", "ed", "row", { role: "omp.composer.effort", actions: { click: "thinking.cycle" } }),
+        add("e/g", "e", "effort", { level, levels }),
+      ],
+    },
+  } as never);
+  return doc;
+}
+
 describe("IPC：任务的思考强度", () => {
-  it("接受 auto，不接受 inherit", () => {
+  it("接受 auto 和 persistent，不接受 inherit", () => {
     expect(parseThinkingLevel("auto")).toBe("auto");
     expect(parseThinkingLevel("high")).toBe("high");
+    expect(parseThinkingLevel("persistent")).toBe("persistent");
     expect(() => parseThinkingLevel("inherit")).toThrow();
   });
 });
@@ -99,6 +126,20 @@ describe("输入框卡片的观察者", () => {
     expect(watcher.derived.thinkingLevels).toBeNull();
     watcher.syncComposer(composerDoc("low"));
     expect(watcher.derived.thinkingLevels).toEqual(["auto", "off", "low", "high", "max"]);
+  });
+
+  it("紧凑结构：读 effort 节点的 levels（含 persistent）", () => {
+    const { watcher } = observer(null);
+    watcher.syncComposer(composerDoc("persistent", ["off", "auto", "low", "persistent"]));
+    expect(watcher.derived.thinkingLevel).toBe("persistent");
+    expect(watcher.derived.thinkingLevels).toEqual(["auto", "off", "low", "persistent"]);
+  });
+
+  it("非紧凑结构：读当前 persistent 和可选档位，优先级同目录", () => {
+    const { watcher } = observer(null);
+    watcher.syncComposer(effortRowDoc("persistent", ["off", "auto", "low", "persistent"]));
+    expect(watcher.derived.thinkingLevel).toBe("persistent");
+    expect(watcher.derived.thinkingLevels).toEqual(["auto", "off", "low", "persistent"]);
   });
 
   it("切强度时转一圈看到的档位取代目录里的", () => {
@@ -171,6 +212,7 @@ describe("setThinkingLevel：按 omp 的循环点到目标档位", () => {
       composerInfo: () => ({
         modelName: null,
         effort: null,
+        effortLevels: null,
         context: null,
         cost: null,
         subagentCost: null,
@@ -181,10 +223,62 @@ describe("setThinkingLevel：按 omp 的循环点到目标档位", () => {
       syncComposer: () => {},
       setSlowEnabled: () => {},
       setObservedThinkingLevels: (levels) => observed.push(levels),
+      commandMode: () => null,
+      refreshSessionMode: async () => {},
       goal: {} as TspCommandsHost["goal"],
     };
     return { commands: new TspCommands(host), observed, shown: () => cycle[shown] };
   }
+
+  it("非紧凑结构：thinking.cycle 发给带 role 的 omp.composer.effort 行，读到子 effort 的 persistent", async () => {
+    const doc = effortRowDoc("low", ["off", "auto", "low", "persistent"]);
+    const actions: string[] = [];
+    let current = "low";
+    const session = {
+      document: doc,
+      sendEvent: (event: { id: string; act: string }) => {
+        actions.push(`${event.id}:${event.act}`);
+        current = current === "low" ? "persistent" : "low";
+        frame += 1;
+        applyMessage(doc, {
+          verb: "f",
+          body: { sf: "s:1", s: frame, ops: [["set", "e/g", { level: current }]] },
+        } as never);
+      },
+    } as unknown as TspSession;
+    const host: TspCommandsHost = {
+      start: async () => {},
+      session: () => session,
+      liveSession: () => session,
+      awaitComposer: async () => ({ sf: "s:1", id: "ed" }),
+      awaitDocument: async (check) => {
+        const value = check(doc);
+        if (value === null) throw new Error("timeout");
+        return value;
+      },
+      exclusive: (job) => job(),
+      composerInfo: () => ({
+        modelName: null,
+        effort: null,
+        effortLevels: null,
+        context: null,
+        cost: null,
+        subagentCost: null,
+        fast: false,
+      }),
+      chosenKey: () => null,
+      setChosenKey: () => {},
+      syncComposer: () => {},
+      setSlowEnabled: () => {},
+      setObservedThinkingLevels: () => {},
+      commandMode: () => null,
+      refreshSessionMode: async () => {},
+      goal: {} as TspCommandsHost["goal"],
+    };
+    const commands = new TspCommands(host);
+    await commands.setThinkingLevel("persistent");
+    expect(actions).toEqual(["e:thinking.cycle"]);
+  });
 
   it("auto 在循环里：点到 auto 为止", async () => {
     const h = harness(["low", "auto", "off"]);

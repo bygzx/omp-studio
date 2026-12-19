@@ -28,6 +28,8 @@ describe("TSP 任务的启动参数和环境", () => {
       "--thinking",
       "auto",
     ]);
+    // persistent（omp 19.6 起的可选长运行模式）原样传给 omp；不支持时由 omp 按模型声明回退。
+    expect(buildTspArgs({ cwd: "C:/p", thinkingLevel: "persistent" })).toEqual(["--thinking", "persistent"]);
   });
 
   it("环境：扮演 Tern（TERM_PROGRAM=tern、版本、truecolor），保留原有变量，丢掉值为 undefined 的", () => {

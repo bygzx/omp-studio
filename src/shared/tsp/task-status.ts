@@ -9,6 +9,8 @@
 //   - 输入框区域（`dock`）里有 role 以 `omp.editor.ask` 开头的节点 = 在等用户：提问是 `omp.editor.ask`，工具审批是
 //     `omp.editor.ask.approval`。提问时 composer 被换掉；审批时 composer（`omp.editor`）留在文档里，审批卡插在它前面
 //     （approval.jsonl 第 33 帧，没有 `del j`）。两种情况 `omp.working` 那一行都仍在（任务其实还没跑完）。
+//   - omp 19.8（实测 19.8.0，fixtures/tsp/approval-19-8.jsonl）的审批根节点是 `omp.approval`（放在 dock 的 `omp.dock.dialog`
+//     里），标题在 `omp.approval.title`；composer 同样留在文档里。它也算审批门。
 //   - omp 19（实测 19.2.1，fixtures/tsp/ask-19.jsonl）的提问是 `main` 的直接子节点 `omp.ask.card`，composer 留在 dock 里：
 //     它在 = 在等用户（ask-gate.ts 的 findAskGate），标题取第一题（`omp.ask.legend` / `omp.ask.label` / 折起来的 `omp.ask.fold.question`）。
 //   - `dock` 里有 `omp.working`（运行状态行，含 `omp.working.stop`）或 composer 的停止按钮 `omp.composer.stop` = 在跑：
@@ -52,6 +54,8 @@ export interface TspStatusInfo {
 
 const ASK_ROLE_PREFIX = "omp.editor.ask";
 const APPROVAL_ROLE = "omp.editor.ask.approval";
+/** omp 19.8 起的审批根节点（放在 dock 的 `omp.dock.dialog` 里），标题在 `omp.approval.title`。 */
+const APPROVAL_ROOT_ROLE = "omp.approval";
 const WORKING_ROLES: ReadonlySet<string> = new Set(["omp.working", "omp.working.stop", "omp.composer.stop"]);
 /** 提问的问题 `md`（18）、第一题的题目（19：打开的题是 legend / label，折起来的是 fold.question）、审批的标题 `text`。 */
 const ASK_TITLE_ROLES: ReadonlySet<string> = new Set([
@@ -131,8 +135,18 @@ export function deriveTaskStatus(doc: TspDocument): TspStatusInfo {
     }
     if (!surface.nodes.has("dock")) continue;
     if (ask === null) {
-      const node = findNode(surface, (candidate) => nodeRole(candidate)?.startsWith(ASK_ROLE_PREFIX) === true, "dock");
-      if (node) ask = { title: askTitle(surface, node), approval: nodeRole(node) === APPROVAL_ROLE };
+      const node = findNode(
+        surface,
+        (candidate) => {
+          const role = nodeRole(candidate);
+          return role !== null && (role.startsWith(ASK_ROLE_PREFIX) || role === APPROVAL_ROOT_ROLE);
+        },
+        "dock",
+      );
+      if (node) {
+        const role = nodeRole(node);
+        ask = { title: askTitle(surface, node), approval: role === APPROVAL_ROLE || role === APPROVAL_ROOT_ROLE };
+      }
     }
     if (loader === null) loader = loaderText(surface);
     if (!working)

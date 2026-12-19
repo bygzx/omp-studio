@@ -214,11 +214,106 @@ export async function worktreeInfo(repoRoot: string, branch: string, baseBranch:
   return { branch, baseBranch, commitsAhead: count.code === 0 ? Number(count.stdout.toString("utf8").trim()) : 0 };
 }
 
+// ───────── 状态核对 ─────────
+
+/** 规范成实际路径；目录不存在时退回绝对路径（报错里显示记录值）。 */
+async function canonicalPath(target: string): Promise<string> {
+  try {
+    return await realpath(target);
+  } catch {
+    return path.resolve(target);
+  }
+}
+
+async function inspectGitRoot(dir: string): Promise<{ ok: true; root: string } | { ok: false; reason: string }> {
+  const resolved = path.resolve(dir);
+  try {
+    const info = await stat(resolved);
+    if (!info.isDirectory()) return { ok: false, reason: "is not a directory" };
+  } catch (error) {
+    const code = error instanceof Error && "code" in error ? String((error as NodeJS.ErrnoException).code) : "";
+    if (code === "ENOENT" || code === "ENOTDIR") return { ok: false, reason: "does not exist" };
+    return {
+      ok: false,
+      reason: `cannot be read (${error instanceof Error ? error.message : String(error)})`,
+    };
+  }
+  try {
+    const repo = await findRepo(resolved);
+    if (repo.kind === "git_missing")
+      return { ok: false, reason: "cannot be checked because git was not found on PATH" };
+    if (repo.kind === "not_git") return { ok: false, reason: "is not inside a git repository" };
+    return { ok: true, root: await canonicalPath(repo.root) };
+  } catch (error) {
+    return {
+      ok: false,
+      reason: `cannot be resolved (${error instanceof Error ? error.message : String(error)})`,
+    };
+  }
+}
+
+/**
+ * 合并、丢弃前核对任务记录与实际状态：项目目录仍是主仓库根，当前 cwd 仍落在记录的 worktree 里，
+ * 实际 git root 和检出的分支与记录一致，且该 worktree 仍登记在这个仓库下。任何一项不一致都拒绝，
+ * 不猜测目标、不改绑记录；错误信息带上实际目录/分支和记录目录/分支。只读，不执行任何写操作。
+ */
+export async function verifyTaskWorktree(
+  projectPath: string,
+  worktreePath: string,
+  branch: string,
+  cwd: string,
+): Promise<void> {
+  const recordedProject = path.resolve(projectPath);
+  const recordedWorktree = path.resolve(worktreePath);
+  const currentDir = path.resolve(cwd);
+  const problems: string[] = [];
+
+  const project = await inspectGitRoot(recordedProject);
+  if (!project.ok) problems.push(`project directory "${recordedProject}" ${project.reason}`);
+  else if (pathKey(project.root) !== pathKey(await canonicalPath(recordedProject)))
+    problems.push(`project directory "${recordedProject}" resolves to git root "${project.root}"`);
+
+  const current = await inspectGitRoot(currentDir);
+  if (!current.ok)
+    problems.push(`current directory "${currentDir}" ${current.reason} (recorded worktree "${recordedWorktree}")`);
+  else {
+    if (pathKey(current.root) !== pathKey(await canonicalPath(recordedWorktree)))
+      problems.push(
+        `current directory "${currentDir}" resolves to git root "${current.root}", but the recorded worktree is "${recordedWorktree}"`,
+      );
+    const actualBranch = await currentBranch(current.root);
+    if (actualBranch !== branch)
+      problems.push(
+        `worktree "${current.root}" is on branch ${actualBranch === null ? "(detached HEAD)" : `"${actualBranch}"`}, but the recorded branch is "${branch}"`,
+      );
+  }
+
+  if (project.ok) {
+    let registered: RegisteredWorktree | undefined;
+    const recordedKey = pathKey(await canonicalPath(recordedWorktree));
+    for (const wt of await listWorktrees(project.root)) {
+      if (pathKey(await canonicalPath(wt.path)) === recordedKey) registered = wt;
+    }
+    if (!registered)
+      problems.push(`recorded worktree "${recordedWorktree}" is not registered in repository "${project.root}"`);
+    else if (registered.branch !== branch)
+      problems.push(
+        `recorded worktree "${recordedWorktree}" is registered on branch ${registered.branch === null ? "(detached HEAD)" : `"${registered.branch}"`}, but the recorded branch is "${branch}"`,
+      );
+  }
+
+  if (problems.length > 0)
+    throw new Error(
+      `refusing to use a task worktree whose state does not match its record (current directory "${currentDir}", recorded worktree "${recordedWorktree}"): ${problems.join("; ")}`,
+    );
+}
+
 // ───────── 合并 ─────────
 
 /**
  * 在主仓库里把 worktree 分支合进基分支（`git merge --no-edit`，能快进就快进）。
  * 冲突时 `merge --abort` 退回合并前的状态并报告冲突文件，不做任何自动解决。
+ * 先核对任务记录和实际 worktree（`cwd` 是任务当前目录；/wt、/move 漂移或目录/分支变化时拒绝，不做写操作）。
  * worktree 或主仓库有没提交的改动时拒绝：前者的改动不会被合并，后者可能被合并覆盖。
  */
 export async function mergeWorktree(
@@ -226,7 +321,9 @@ export async function mergeWorktree(
   worktreePath: string,
   branch: string,
   baseBranch: string,
+  cwd: string,
 ): Promise<GitMergeResult> {
+  await verifyTaskWorktree(repoRoot, worktreePath, branch, cwd);
   const checkedOut = await currentBranch(repoRoot);
   if (checkedOut !== baseBranch) return { kind: "blocked", reason: "base_not_checked_out", currentBranch: checkedOut };
   if ((await statusAt(worktreePath)).files.length > 0) return { kind: "blocked", reason: "worktree_dirty" };
@@ -286,8 +383,18 @@ async function assertStudioWorktree(repoRoot: string, worktreePath: string, bran
   return false;
 }
 
-/** 移除 worktree（含未提交的改动）和它的分支。目录已经没了也不报错。omp 没有删除单个 worktree 的接口（`omp worktree clear` 按目录整体清），所以走 git。 */
-export async function removeWorktree(repoRoot: string, worktreePath: string, branch: string): Promise<void> {
+/**
+ * 移除 worktree（含未提交的改动）和它的分支。目录已经没了也不报错。omp 没有删除单个 worktree 的接口（`omp worktree clear` 按目录整体清），所以走 git。
+ * 传了 `options.cwd`（任务丢弃路径）时先核对任务记录与实际状态：不一致直接拒绝，不删目录也不删分支；
+ * 清理无主 worktree、创建回滚等内部路径不传，保留目录已删也能清理登记/分支的原行为。
+ */
+export async function removeWorktree(
+  repoRoot: string,
+  worktreePath: string,
+  branch: string,
+  options?: { cwd?: string },
+): Promise<void> {
+  if (options?.cwd !== undefined) await verifyTaskWorktree(repoRoot, worktreePath, branch, options.cwd);
   if (await assertStudioWorktree(repoRoot, worktreePath, branch)) {
     await gitRaw(repoRoot, ["worktree", "remove", "--force", worktreePath]);
     // remove 失败（目录被占用等）时目录可能还在；让 git 忘掉已经不存在的，再确认目录真的没了。

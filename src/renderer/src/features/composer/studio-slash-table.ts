@@ -25,6 +25,8 @@ import { thinkingLevelOptions } from "../../../../shared/ui/new-task-default.ts"
 import { pickerRequestFor, resolveEffortCommand, resolveModelCommand, resolveTodoCommand } from "./slash-args.ts";
 import type { StudioSlashCommand } from "./studio-slash.ts";
 import { setUsageDialogOpen } from "./usage-store.ts";
+import { resolveHandoffSlash } from "../../../../shared/tsp/local-handoff.ts";
+import { notifyLocalHandoff, runLocalHandoff } from "./local-handoff.ts";
 
 const openSettings = (query: string) => {
   showView("settings");
@@ -118,6 +120,16 @@ export const studioSlashCommands: readonly StudioSlashCommand[] = [
     run: (taskId, _args, t) => {
       if (getTask(taskId)?.contextUsage === null) pushToast({ level: "info", message: t("slash.contextEmpty") });
       else emitStudioCommand("context");
+    },
+  },
+  {
+    name: "handoff",
+    descKey: "slash.handoffDesc",
+    run: async (taskId, args, t) => {
+      const handoff = resolveHandoffSlash(args);
+      if (handoff.kind === "omp") return "omp";
+      const brief = await runLocalHandoff(taskId);
+      notifyLocalHandoff(t, taskId, brief);
     },
   },
   {

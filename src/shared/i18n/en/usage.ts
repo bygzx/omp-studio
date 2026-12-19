@@ -35,6 +35,17 @@ export const usage = {
   "quota.credits.expired": "expired",
   "quota.credits.unavailable": "unavailable: {reason}",
   "quota.accountUnavailable": "{account}: usage unavailable",
+  "session.aiu": "AI Credits (reported)",
+  "session.aiuTip": "Server-reported AI credits for this session (1 AIU = 1 credit)",
+  "session.aiuLowerBound": {
+    one: "Lower bound: {count} call had no billing frame",
+    other: "Lower bound: {count} calls had no billing frame",
+  },
+  "session.tokensMissing": {
+    one: "Lower bound: {count} call reported no token counts, so tokens and cost may be undercounted",
+    other: "Lower bound: {count} calls reported no token counts, so tokens and cost may be undercounted",
+  },
+  "session.wholeAiu": "{aiu} AI Credits including before compaction",
   heatmap: "Activity",
   "heatmap.syncing": "Syncing…",
   "heatmap.failed": "Couldn't read statistics: {message}",

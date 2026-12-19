@@ -6,6 +6,7 @@ import {
   formatDuration,
   formatTokens,
   formatTurnFooter,
+  resolveUsageItems,
   withTurnDetails,
 } from "../src/renderer/src/features/tsp/turn-footer.ts";
 import { loadTspFixture, tspFixtureDir } from "./tsp-fixtures.ts";
@@ -150,6 +151,24 @@ describe("parseSession（会话文件 → 每轮用量脚注）", () => {
   });
 });
 
+describe("display.usage 设置解析（resolveUsageItems）", () => {
+  it("默认（还没读到设置或没设置过）：启用，显示时间、token、费用三项", () => {
+    expect(resolveUsageItems(undefined, undefined)).toEqual(new Set(["turn.time", "turn.tokens", "turn.cost"]));
+    expect(resolveUsageItems(true, undefined)).toEqual(new Set(["turn.time", "turn.tokens", "turn.cost"]));
+  });
+
+  it("display.usage.enabled=false 时一项都不选，即使 items 还列着", () => {
+    expect(resolveUsageItems(false, ["turn.time", "turn.tokens", "turn.cost"])).toEqual(new Set());
+    expect(resolveUsageItems(false, undefined)).toEqual(new Set());
+  });
+
+  it("items 只保留认识的项（request.* 和未知项过滤掉），空数组表示全不选，非数组回退默认", () => {
+    expect(resolveUsageItems(true, ["turn.time", "request.input", "unknown"])).toEqual(new Set(["turn.time"]));
+    expect(resolveUsageItems(true, [])).toEqual(new Set());
+    expect(resolveUsageItems(true, "turn.time")).toEqual(new Set(["turn.time", "turn.tokens", "turn.cost"]));
+  });
+});
+
 describe("脚注文字（和 omp 的 tLo 同格式）", () => {
   it("耗时、token 数的缩写和 omp 一致", () => {
     expect(formatDuration(244)).toBe("244ms");
@@ -177,19 +196,19 @@ describe("脚注文字（和 omp 的 tLo 同格式）", () => {
       text: "11.2s · 2.9K tok · <$0.01 this turn",
       title: "This turn: 11.2s · 2,859 tokens (1,973 in · 886 out) · <$0.01",
     });
-    expect(formatTurnFooter(footer(1, 1, 1, 0.0049)).text).toBe("1ms · 2 tok · <$0.01 this turn");
-    expect(formatTurnFooter(footer(1, 1, 1, 0.005)).text).toBe("1ms · 2 tok · $0.01 this turn");
-    expect(formatTurnFooter(footer(null, 600, 128, 0)).text).toBe("728 tok this turn");
-    expect(formatTurnFooter(footer(500, 10, 5, 0.42)).text).toBe("500ms · 15 tok · $0.42 this turn");
+    expect(formatTurnFooter(footer(1, 1, 1, 0.0049))!.text).toBe("1ms · 2 tok · <$0.01 this turn");
+    expect(formatTurnFooter(footer(1, 1, 1, 0.005))!.text).toBe("1ms · 2 tok · $0.01 this turn");
+    expect(formatTurnFooter(footer(null, 600, 128, 0))!.text).toBe("728 tok this turn");
+    expect(formatTurnFooter(footer(500, 10, 5, 0.42))!.text).toBe("500ms · 15 tok · $0.42 this turn");
   });
 
   it("悬停多一行回答完成的本地时刻（omp 用户消息时间的写法）；会话文件里没有完成时刻就不加", () => {
     const finished = new Date(2026, 10, 8, 9, 5, 7).getTime();
     const base = { elapsedMs: 1200, input: 10, output: 5, cost: 0, cacheRead: 0, cacheWrite: 0 };
-    expect(formatTurnFooter({ ...base, completedAt: finished }).title).toBe(
+    expect(formatTurnFooter({ ...base, completedAt: finished })!.title).toBe(
       "This turn: 1.2s · 15 tokens (10 in · 5 out)\nFinished 2026/11/08 09:05:07",
     );
-    expect(formatTurnFooter({ ...base, completedAt: null }).title).toBe("This turn: 1.2s · 15 tokens (10 in · 5 out)");
+    expect(formatTurnFooter({ ...base, completedAt: null })!.title).toBe("This turn: 1.2s · 15 tokens (10 in · 5 out)");
   });
 
   it("悬停加一行这一轮的缓存命中率：缓存读取 ÷ (输入 + 缓存读取)，输入里已含缓存写入；没有缓存数据时不加，可见文字不变", () => {
@@ -209,12 +228,66 @@ describe("脚注文字（和 omp 的 tLo 同格式）", () => {
       title: "This turn: 1.2s · 305 tokens (300 in · 5 out)\nCache hit rate 70%\nFinished 2026/11/08 09:05:07",
     });
     // 只写了缓存、还没读到：0%，照样显示。
-    expect(formatTurnFooter({ ...turn, cacheRead: 0, completedAt: null }).title).toBe(
+    expect(formatTurnFooter({ ...turn, cacheRead: 0, completedAt: null })!.title).toBe(
       "This turn: 1.2s · 305 tokens (300 in · 5 out)\nCache hit rate 0%",
     );
-    expect(formatTurnFooter({ ...turn, cacheRead: 0, cacheWrite: 0, completedAt: null }).title).toBe(
+    expect(formatTurnFooter({ ...turn, cacheRead: 0, cacheWrite: 0, completedAt: null })!.title).toBe(
       "This turn: 1.2s · 305 tokens (300 in · 5 out)",
     );
+  });
+
+  it("display.usage.items 选择要显示的部分：只显示选中的 turn.* 项，悬停也省略没选的部分", () => {
+    const turn = {
+      elapsedMs: 11215,
+      completedAt: null,
+      input: 1973,
+      output: 886,
+      cost: 0.001909308,
+      cacheRead: 0,
+      cacheWrite: 0,
+    };
+    const items = (selected: readonly string[]) => resolveUsageItems(true, selected);
+    expect(formatTurnFooter(turn, items(["turn.time"]))).toEqual({
+      text: "11.2s this turn",
+      title: "This turn: 11.2s",
+    });
+    expect(formatTurnFooter(turn, items(["turn.tokens"]))).toEqual({
+      text: "2.9K tok this turn",
+      title: "This turn: 2,859 tokens (1,973 in · 886 out)",
+    });
+    expect(formatTurnFooter(turn, items(["turn.cost"]))).toEqual({
+      text: "<$0.01 this turn",
+      title: "This turn: <$0.01",
+    });
+    expect(formatTurnFooter(turn, items(["turn.time", "turn.tokens"]))).toEqual({
+      text: "11.2s · 2.9K tok this turn",
+      title: "This turn: 11.2s · 2,859 tokens (1,973 in · 886 out)",
+    });
+    expect(formatTurnFooter(turn, items(["turn.time", "turn.cost"]))).toEqual({
+      text: "11.2s · <$0.01 this turn",
+      title: "This turn: 11.2s · <$0.01",
+    });
+    expect(formatTurnFooter(turn, items([]))).toBeNull();
+    expect(formatTurnFooter(turn, items(["request.input", "request.cost"]))).toBeNull();
+  });
+
+  it("只选时间但这一轮没有耗时、只选费用但这一轮没有费用、或这一轮没有任何用量数据时不画行（不造零值行）", () => {
+    const turn = {
+      elapsedMs: null,
+      completedAt: null,
+      input: 1973,
+      output: 886,
+      cost: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+    };
+    expect(formatTurnFooter(turn, resolveUsageItems(true, ["turn.time"]))).toBeNull();
+    expect(formatTurnFooter(turn, resolveUsageItems(true, ["turn.cost"]))).toBeNull();
+    expect(formatTurnFooter(turn, resolveUsageItems(true, ["turn.time", "turn.cost"]))).toBeNull();
+    // 没有 token 也没有费用：即便有耗时也不算一轮用量（omp 的 TurnUsageTally 不结算），选什么都返回 null。
+    const empty = { ...turn, elapsedMs: 600, input: 0, output: 0 };
+    expect(formatTurnFooter(empty)).toBeNull();
+    expect(formatTurnFooter(empty, resolveUsageItems(true, ["turn.time"]))).toBeNull();
   });
 
   it("omp 实时画的用量行：悬停原文后面补缓存命中率和完成时刻；对不上轮（null）原样", () => {
@@ -310,7 +383,20 @@ describe("每轮用量只有 parseSession 一份：被打断、steer、压缩后
   it("文字里恢复出来的行和实时的行同一个写法：费用从 turn 里直接格式化，不再改写 omp 的 <$0.01", () => {
     const text = [user(1000), assistant("stop", tokens(100, 20, 0.0031), 3000)].join("\n");
     const [turn] = parseSession(text).turns;
-    expect(formatTurnFooter(turn!).text).toBe("2.0s · 120 tok · <$0.01 this turn");
+    expect(formatTurnFooter(turn!)!.text).toBe("2.0s · 120 tok · <$0.01 this turn");
+  });
+
+  it("出错（error）的轮：有用量就结算，没有用量就是 null（不出现虚假零值行）", () => {
+    const text = [
+      user(100),
+      assistant("error", tokens(20, 3, 0.001), 500),
+      user(600),
+      assistant("error", tokens(0, 0, 0), 700),
+    ].join("\n");
+    expect(parseSession(text).turns).toEqual([
+      { elapsedMs: 400, completedAt: 500, input: 20, output: 3, cost: 0.001, cacheRead: 0, cacheWrite: 0 },
+      null,
+    ]);
   });
 });
 

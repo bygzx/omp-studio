@@ -13,7 +13,7 @@ import {
   parseToggleToast,
   type SessionToggles,
 } from "../../shared/omp-output/toggles.ts";
-import { toTaskThinkingLevel } from "../../shared/ui/new-task-default.ts";
+import { thinkingLevelOptions, toTaskThinkingLevel } from "../../shared/ui/new-task-default.ts";
 import { log } from "../log/log.ts";
 import { totalUsage, type SessionTotals, type SessionUsageAccumulator } from "../history/session-usage.ts";
 import type { TaskRecord } from "./task-registry.ts";
@@ -60,12 +60,19 @@ function catalogLevelsOf(model: ModelOption): TaskThinkingLevel[] {
   return ["auto", "off", ...model.thinkingEfforts];
 }
 
+/** 输入框卡片 effort 节点给的档位原文（含 off / auto / persistent）→ TaskState 的档位，按界面顺序。 */
+function ompLevelsOf(levels: readonly string[] | null): TaskThinkingLevel[] | null {
+  if (levels === null) return null;
+  return levels.flatMap((text) => toTaskThinkingLevel(text) ?? []);
+}
+
 export class TspComposerObserver {
   readonly #host: TspComposerObserverHost;
   /** 输入框卡片上最后一次读到的值（输入框被提问/审批换掉的那几帧沿用）。 */
   #composer: TspComposerInfo = {
     modelName: null,
     effort: null,
+    effortLevels: null,
     context: null,
     cost: null,
     subagentCost: null,
@@ -243,6 +250,10 @@ export class TspComposerObserver {
       subagentCost: subagentCost ?? 0,
       premiumRequests: 0,
       ...(totals && { requests: totals.requests, wholeTokens: totals.wholeTokens }),
+      ...(totals !== null && totals.aiu !== undefined ? { aiu: totals.aiu } : {}),
+      ...(totals !== null && totals.tokensMissingCalls !== undefined
+        ? { tokensMissingCalls: totals.tokensMissingCalls }
+        : {}),
     };
   }
 
@@ -309,6 +320,7 @@ export class TspComposerObserver {
     const composer: TspComposerInfo = {
       modelName: info.modelName ?? previous.modelName,
       effort: info.effort ?? previous.effort,
+      effortLevels: info.effortLevels ?? previous.effortLevels,
       context: info.context ?? previous.context,
       cost: info.cost ?? previous.cost,
       subagentCost: info.subagentCost ?? previous.subagentCost,
@@ -342,13 +354,16 @@ export class TspComposerObserver {
             percent: composer.context.percent,
           }
         : null;
+    // omp 输入框卡片给的可选档位（两种 effort 结构都带）优先于目录推导；切强度转一圈看到的又优先于它。
+    const liveLevels = ompLevelsOf(composer.effortLevels);
     const next: DerivedComposerState = {
       model,
       thinkingLevel,
       thinkingLevels:
         model === null
           ? null
-          : (this.#observedLevels.get(`${model.key.provider}/${model.key.modelId}`) ?? catalogLevelsOf(model)),
+          : (this.#observedLevels.get(`${model.key.provider}/${model.key.modelId}`) ??
+            (liveLevels === null ? catalogLevelsOf(model) : thinkingLevelOptions(model, liveLevels))),
       contextUsage,
       sessionUsage: this.#sessionUsageFor(composer),
       fastEnabled: composer.fast,

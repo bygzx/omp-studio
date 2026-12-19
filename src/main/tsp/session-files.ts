@@ -3,7 +3,8 @@
 // 任务 runner 和按模型用量的 IPC 查的是同一个文件时共用它，不各读各的。会话树条目不在这里（session-tree-file.ts 自己的有界缓存）：
 // 树的累加器留着用户消息的整条内容（含图片），任务一直占着的读取器不能带着它。
 // 用量要每一条带 id 的记录（沿 parentId 走分支），所以没有可以不解析就跳过的行。
-import type { SessionModelUsage } from "../../shared/ipc.ts";
+import type { SessionModelUsage, TaskMode } from "../../shared/ipc.ts";
+import { sessionModeFromChange } from "../../shared/tsp/composer-facts.ts";
 import { isRecord } from "../../shared/type-guards.ts";
 import { SessionUsageAccumulator } from "../history/session-usage.ts";
 import { SessionExtrasAccumulator } from "./session-extras.ts";
@@ -35,6 +36,30 @@ class SessionTitleTracker implements SessionEntryConsumer {
   /** 原文（可能带图标字形）；还没有标题为 null。 */
   current(): string | null {
     return this.#changed ?? this.#slot ?? this.#header;
+  }
+}
+
+/**
+ * omp 会话文件里最后一条 `mode_change`（`{"type":"mode_change","mode":"plan"|"vibe"|"precise"|"goal"|"goal_paused"|"none"}`）。
+ * `composer.bar` 默认含 `mode` 时 studio 从输入框卡片的事实片段读模式；用户把 `mode` 从 `composer.bar` 移除后 omp 不再发那个片段，
+ * 这里按会话文件补齐可持久化的模式（plan / vibe / precise；goal 由 GoalStrip 读、loop/prewalk 不落盘）。只读，不写文件。
+ */
+export class SessionModeTracker implements SessionEntryConsumer {
+  #mode: TaskMode | null = null;
+
+  entry(entry: SessionFileEntry): void {
+    if (entry["type"] !== "mode_change") return;
+    const mode = entry["mode"];
+    if (typeof mode !== "string") return;
+    this.#mode = sessionModeFromChange(mode);
+  }
+
+  reset(): void {
+    this.#mode = null;
+  }
+
+  current(): TaskMode | null {
+    return this.#mode;
   }
 }
 
@@ -107,6 +132,7 @@ export interface SessionFileState {
   usage: SessionUsageAccumulator;
   extras: SessionExtrasAccumulator;
   title: SessionTitleTracker;
+  mode: SessionModeTracker;
   fallback: ModelFallbackTracker;
   pins: CredentialPinTracker;
   figures: SessionFigureIndex;
@@ -116,6 +142,7 @@ const sessionFiles = new SessionReaderCache<SessionFileState>(() => ({
   usage: new SessionUsageAccumulator(),
   extras: new SessionExtrasAccumulator(),
   title: new SessionTitleTracker(),
+  mode: new SessionModeTracker(),
   fallback: new ModelFallbackTracker(),
   pins: new CredentialPinTracker(),
   figures: new SessionFigureIndex(),

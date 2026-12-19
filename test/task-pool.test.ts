@@ -93,6 +93,8 @@ interface Harness {
   /** 下一次 spawn 用的假 omp 参数：录制名和额外的命令行参数；按顺序消耗，用完回落到 `slash-status`。 */
   next: { fixture: string; flags?: string[]; env?: Record<string, string> }[];
   launches: Launch[];
+  /** 每次起任务进程时记录里的模型 / 思考强度（没显式选时是 null，不传 `--model` / `--thinking`）。 */
+  launchModels: { model: TaskRecord["model"]; thinkingLevel: TaskRecord["thinkingLevel"] }[];
   /** 删除会话时临时起的 omp（不是任务）：它们 `--resume` 的会话文件。 */
   temporaryLaunches: (string | null)[];
   tasksFile: string;
@@ -135,6 +137,7 @@ async function harness(
   const registry = new TaskRegistry(tasksFile);
   const next: Harness["next"] = [];
   const launches: Launch[] = [];
+  const launchModels: Harness["launchModels"] = [];
   const temporaryLaunches: (string | null)[] = [];
   const pool = new TaskPool({
     registry,
@@ -148,7 +151,10 @@ async function harness(
         await options.gate;
         const spec = next.shift() ?? { fixture: "slash-status" };
         if (launchOptions?.temporary) temporaryLaunches.push(record.sessionFile);
-        else launches.push({ sessionFile: record.sessionFile, fixture: spec.fixture });
+        else {
+          launches.push({ sessionFile: record.sessionFile, fixture: spec.fixture });
+          launchModels.push({ model: record.model, thinkingLevel: record.thinkingLevel });
+        }
         return {
           command: process.execPath,
           args: [fakeTsp, spec.fixture, "--speed=100", ...(spec.flags ?? [])],
@@ -166,7 +172,17 @@ async function harness(
   pools.push(pool);
   await pool.init();
   const project = await pool.ensureProject(projectDir);
-  return { pool, events, registry, projectId: project.id, next, launches, temporaryLaunches, tasksFile };
+  return {
+    pool,
+    events,
+    registry,
+    projectId: project.id,
+    next,
+    launches,
+    launchModels,
+    temporaryLaunches,
+    tasksFile,
+  };
 }
 afterEach(async () => {
   await Promise.all(pools.splice(0).map((pool) => pool.shutdown()));
@@ -276,6 +292,26 @@ describe("任务池：恢复历史会话", () => {
     expect(h.pool.listTasks().map((task) => task.id)).toEqual([back.id]);
   }, 60_000);
 
+  it("未显式选择任务模型时不传 --model/--thinking（记录为空，由 omp 按预设/配置选）；显式选择只进这个任务记录", async () => {
+    const h = await harness();
+    const presetDefault = await h.pool.createTask({ projectId: h.projectId });
+    await h.events.until(presetDefault.id, (state) => state.status === "idle");
+    const chosen = await h.pool.createTask({
+      projectId: h.projectId,
+      model: { provider: "deepseek", modelId: "deepseek-v4-flash" },
+      thinkingLevel: "high",
+    });
+    await h.events.until(chosen.id, (state) => state.status === "idle");
+    expect(h.launchModels).toEqual([
+      { model: null, thinkingLevel: null },
+      { model: { provider: "deepseek", modelId: "deepseek-v4-flash" }, thinkingLevel: "high" },
+    ]);
+    // 显式选择只属于这个任务：另一个任务的初始记录仍为空（之后按 omp 实际会话记，不在这里）。
+    expect(h.registry.findTask(chosen.id)).toMatchObject({
+      model: { provider: "deepseek", modelId: "deepseek-v4-flash" },
+      thinkingLevel: "high",
+    });
+  }, 60_000);
   it("从列表移除只把项目藏起来：任务不归档、照常运行；在这个项目里新建任务或再打开这个文件夹时重新显示", async () => {
     const h = await harness();
     const created = await h.pool.createTask({ projectId: h.projectId });

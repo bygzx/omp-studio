@@ -10,6 +10,7 @@
 //   --exit-after-end：回放完立刻以 0 退出（默认继续活着，和真实 omp 一样等输入）。
 // 环境变量：FAKE_TSP_SESSION_FILE（回放开始时发 OSC 1337 SetUserVar=omp_session_file）、FAKE_TSP_TITLE（OSC 0，换行分隔的几条依次发）、
 // FAKE_TSP_DELETE_FILE（收到 `/delete` 时删掉这个文件，像真实 omp 删会话）、
+// FAKE_TSP_OMP_VERSION（hello 查询里的 `ver`，默认 19.8.0；测试版本门时改成更老/空）、
 // FAKE_OMP_CWD_FILE / FAKE_OMP_PID_FILE（同 fake-omp.ts，e2e 用）、FAKE_OMP_BROWSER_FILE（记下浏览器面板的 CDP 地址）。
 // 必须跑在伪终端里（TspSession 总是 node-pty）：往 stdout 写 APC，从 stdin 读终端发来的事件。
 //
@@ -187,7 +188,13 @@ function until(ready: () => boolean): Promise<void> {
 // ───── 握手和回放 ─────
 
 process.stdout.write(
-  `${ESC}_tsp;q;${JSON.stringify({ q: "hello", v: [1], app: "omp", features: ["edit", "undo", "send"] })}${ST}${ESC}[c`,
+  `${ESC}_tsp;q;${JSON.stringify({
+    q: "hello",
+    v: [1],
+    app: "omp",
+    ver: process.env["FAKE_TSP_OMP_VERSION"] ?? "19.8.0",
+    features: ["edit", "undo", "send"],
+  })}${ST}${ESC}[c`,
 );
 const { credits } = await helloReplied.promise;
 

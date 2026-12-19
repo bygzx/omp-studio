@@ -148,6 +148,38 @@ describe("resolveTaskStatus：7501 为主，节点补判断，没收到过 7501 
     );
   });
 
+  it("approval-19-8：omp.approval 门出现又消失时 observeGate 记住它；7501 仍是 blocked 也解除等待，工具执行期间不再误报", () => {
+    const doc = createDocument();
+    let signal = fold(
+      "state=working",
+      `state=blocked:kind=permission:msg=${b64("Allow tool: bash Command: echo probe-approval-19-8")}`,
+    );
+    const messages = tspDocMessages(loadTspFixture("approval-19-8"));
+    let sawGate = false;
+    const after: { status: string; waiting: unknown }[] = [];
+    for (const { message } of messages) {
+      applyMessage(doc, message);
+      const nodes = deriveTaskStatus(doc);
+      signal = observeGate(signal, nodes.ask !== null);
+      const resolved = resolveTaskStatus(nodes, signal);
+      if (nodes.ask !== null) {
+        sawGate = true;
+        expect(resolved).toMatchObject({ status: "needs_you", waiting: { kind: "approval" } });
+      } else if (sawGate) {
+        after.push({ status: resolved.status, waiting: resolved.waiting });
+      }
+    }
+    expect(sawGate).toBe(true);
+    expect(after.length).toBeGreaterThan(0);
+    expect(after.every((item) => item.status === "running" && item.waiting === null)).toBe(true);
+    expect(
+      resolveTaskStatus(deriveTaskStatus(doc), applyRunStatus(signal, { state: "done", kind: null, msg: null })),
+    ).toMatchObject({
+      status: "idle",
+      working: false,
+    });
+  });
+
   it("loader（交接、建 worktree 等 7501 不报的忙）算 running；节点补的运行不被 7501 的 done 盖掉", () => {
     const loading: TspStatusInfo = { ...idleNodes, status: "running", working: true, loader: "Creating worktree…" };
     expect(resolveTaskStatus(loading, fold("state=working", "state=done")).status).toBe("running");

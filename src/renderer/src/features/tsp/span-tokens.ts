@@ -117,15 +117,115 @@ export function cleanGlyphs(text: string): string {
   return text.replace(ICON_GLYPHS, (glyph) => KEYBOARD_GLYPHS[glyph.codePointAt(0) ?? 0] ?? "");
 }
 
+/** 原始 Markdown 每个 UTF-16 边界在 cleanGlyphs 结果里的偏移（范围 mark 从原文坐标换到清理后的坐标）。 */
+function cleanGlyphsOffsets(text: string): Int32Array {
+  const offsets = new Int32Array(text.length + 1);
+  let out = 0;
+  for (let i = 0; i < text.length;) {
+    offsets[i] = out;
+    const cp = text.codePointAt(i)!;
+    const step = cp > 0xffff ? 2 : 1;
+    const keycap = KEYBOARD_GLYPHS[cp];
+    if (keycap !== undefined) out += keycap.length;
+    else if (!((cp >= 0xe000 && cp <= 0xf8ff) || (cp >= 0xf0000 && cp <= 0x10ffff))) out += step;
+    for (let j = 1; j < step; j += 1) offsets[i + j] = out;
+    i += step;
+  }
+  offsets[text.length] = out;
+  return offsets;
+}
+
+const TRAY_STATUSES = new Set(["failed", "queued", "running", "done", "stopped"]);
+const FX_VALUES = new Set(["shimmer", "pulse"]);
+const SAFE_FG = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+
 /**
- * md.marks（`{t, s}`）→ 带类名的字面标记；没有可着色样式的标记丢掉。undefined = 没有标记。
+ * md.marks → TextMark（原始 Markdown 范围、样式、颜色、链接和引用交互）。没有可画/可点效果的标记丢掉；
+ * undefined = 没有标记。范围形状不对（from/to 只给了一个或不是整数）整条丢掉，不回退字面匹配。
  * 标记文字和正文一样去掉图标码位，再去首尾空白：omp 的图片引用标记是"图标 + 空格 + #N"，图标去掉后剩 " #N"，
  * 而消息开头那处空格被 Markdown 段落吃掉，带空格的标记就对不上开头的引用（#1 不着色、#2 着色）。
  */
 export function mdMarks(value: unknown): TextMark[] | undefined {
   const marks = (Array.isArray(value) ? value : []).filter(isRecord).flatMap((mark): TextMark[] => {
+    if (typeof mark.t !== "string") return [];
+    const rawT = mark.t;
+    const t = cleanGlyphs(rawT).trim();
+    const sourceT = cleanGlyphs(rawT);
     const className = spanClass(typeof mark.s === "string" ? mark.s : undefined);
-    return typeof mark.t === "string" && className !== undefined ? [{ t: cleanGlyphs(mark.t).trim(), className }] : [];
+    const fg = typeof mark.fg === "string" && SAFE_FG.test(mark.fg) ? mark.fg : undefined;
+    const fx = typeof mark.fx === "string" && FX_VALUES.has(mark.fx) ? (mark.fx as "shimmer" | "pulse") : undefined;
+    const href = typeof mark.href === "string" && mark.href !== "" ? mark.href : undefined;
+    const status = typeof mark.status === "string" && TRAY_STATUSES.has(mark.status) ? mark.status : undefined;
+    const hovercard = isRecord(mark.hovercard) ? mark.hovercard : undefined;
+    const expansion = typeof mark.expansion === "string" ? mark.expansion : undefined;
+    const hasFrom = mark.from !== undefined;
+    const hasTo = mark.to !== undefined;
+    let from: number | undefined;
+    let to: number | undefined;
+    if (hasFrom || hasTo) {
+      if (
+        typeof mark.from !== "number" ||
+        typeof mark.to !== "number" ||
+        !Number.isInteger(mark.from) ||
+        !Number.isInteger(mark.to) ||
+        mark.from < 0 ||
+        mark.to <= mark.from
+      )
+        return [];
+      from = mark.from;
+      to = mark.to;
+    }
+    if (
+      className === undefined &&
+      fg === undefined &&
+      fx === undefined &&
+      href === undefined &&
+      status === undefined &&
+      hovercard === undefined &&
+      expansion === undefined
+    )
+      return [];
+    const out: TextMark = {
+      t,
+      rawT,
+      sourceT,
+      ...(className !== undefined ? { className } : {}),
+      ...(from !== undefined && to !== undefined ? { from, to } : {}),
+      ...(fg !== undefined ? { fg } : {}),
+      ...(fx !== undefined ? { fx } : {}),
+      ...(href !== undefined ? { href } : {}),
+      ...(status !== undefined ? { status } : {}),
+      ...(hovercard !== undefined ? { hovercard } : {}),
+      ...(expansion !== undefined ? { expansion } : {}),
+    };
+    return [out];
   });
   return marks.length === 0 ? undefined : marks;
+}
+
+/**
+ * md 节点的原始文字 + p.marks → 清理图标后的 Markdown 源文和换成清理后坐标的 mark。
+ * 范围先在原始文字里核对（raw.slice(from,to) === 原 mark.t），换坐标后核对清理后的源文；对不上的整条丢掉。
+ */
+export function prepareMdText(raw: string, value: unknown): { source: string; marks: TextMark[] | undefined } {
+  const marks = mdMarks(value);
+  const source = cleanGlyphs(raw);
+  if (marks === undefined) return { source, marks: undefined };
+  const offsets = source === raw ? null : cleanGlyphsOffsets(raw);
+  const out: TextMark[] = [];
+  for (const mark of marks) {
+    if (mark.from !== undefined && mark.to !== undefined) {
+      const { from, to } = mark;
+      if (from < 0 || to > raw.length || from >= to) continue;
+      if (mark.rawT !== undefined && raw.slice(from, to) !== mark.rawT) continue;
+      const cFrom = offsets === null ? from : offsets[from]!;
+      const cTo = offsets === null ? to : offsets[to]!;
+      if (cFrom < 0 || cTo > source.length || cFrom >= cTo) continue;
+      if (mark.sourceT !== undefined && source.slice(cFrom, cTo) !== mark.sourceT) continue;
+      out.push({ ...mark, from: cFrom, to: cTo });
+    } else {
+      out.push(mark);
+    }
+  }
+  return { source, marks: out.length === 0 ? undefined : out };
 }

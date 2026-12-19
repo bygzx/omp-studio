@@ -273,14 +273,14 @@ function ModelPickerBody(props: ModelPickerProps & { open: boolean }) {
       ? thinkingLevelOptions(option, ["off", ...levels])
       : levels;
   };
-  // 分段条上亮哪一档：点过的，没点过是现在的；这个模型没有那一档时照 omp 的规则钳到最近的。
-  const levelIn = (levels: readonly TaskThinkingLevel[]): TaskThinkingLevel | null => {
+  // 分段条上亮哪一档：点过的，没点过是现在的；这个模型没有那一档时照 omp 的规则钳到最近的（persistent 用模型声明的默认档位）。
+  const levelIn = (levels: readonly TaskThinkingLevel[], option: ModelOption | null): TaskThinkingLevel | null => {
     const wanted = pickedLevel ?? thinkingLevel;
     if (wanted === null || levels.length === 0) return null;
-    return levels.includes(wanted) ? wanted : clampThinkingLevel(wanted, levels);
+    return levels.includes(wanted) ? wanted : clampThinkingLevel(wanted, levels, option?.thinkingDefaultLevel ?? null);
   };
   const shownLevels = shown === null ? [] : levelsOf(shown);
-  const shownLevel = levelIn(shownLevels);
+  const shownLevel = levelIn(shownLevels, shown);
 
   const selectRole = (role: string | null) => {
     setRoleTab(role);
@@ -322,7 +322,7 @@ function ModelPickerBody(props: ModelPickerProps & { open: boolean }) {
       return;
     }
     const switching = activeModel === null || !sameModel(option.key, activeModel.key);
-    const level = pickedLevel === null ? null : levelIn(levelsOf(option));
+    const level = pickedLevel === null ? null : levelIn(levelsOf(option), option);
     let done = switching ? props.setModel(option.key) : Promise.resolve();
     if (level !== null && (switching || level !== thinkingLevel)) done = done.then(() => props.setThinking(level));
     done.catch(report);

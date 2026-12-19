@@ -12,6 +12,7 @@ import type {
   Project,
   ProjectId,
   PromptInput,
+  PromptSendResult,
   RestoredDraft,
   RestoredQueue,
   SessionTreeView,
@@ -67,7 +68,9 @@ interface PoolEvents {
 
 export interface WorktreeOps {
   create(project: Project): Promise<{ path: string; branch: string; base: string }>;
-  remove(project: Project, worktreePath: string, branch: string): Promise<void>;
+  /** 丢弃前只读核对记录与实际目录/分支；不一致直接拒绝，调用方不关进程、不写 worktree。 */
+  verify(project: Project, worktreePath: string, branch: string, cwd: string): Promise<void>;
+  remove(project: Project, worktreePath: string, branch: string, cwd: string): Promise<void>;
 }
 
 export interface PoolDeps {
@@ -353,8 +356,8 @@ export class TaskPool {
     const project = await this.#shown(found);
     // worktree 先建好再落记录：建失败（不是仓库、setup 脚本失败）时没有半成品任务。
     const worktree = input.worktree === true ? await this.#worktrees().create(project) : undefined;
-    // 草稿里没选（"用于此任务"）的项不传：omp 按自己的配置（modelRoles.default、defaultThinkingLevel）选（设计原则 7）；
-    // 选了的进任务记录，起进程时成为 `--model` / `--thinking`，只对这个会话生效。
+    // 草稿里没选（"用于此任务"）的项不传：omp 按自己的配置（modelPreset 指向的预设 / modelRoles.default、defaultThinkingLevel）选（设计原则 7）；
+    // 选了的进任务记录，起进程时成为 `--model` / `--thinking`，只对这个会话生效，不写配置、不改预设。
     const record = await this.#deps.registry.addTask({
       projectId: project.id,
       sessionFile: null,
@@ -490,8 +493,12 @@ export class TaskPool {
     return this.#runner(id).reviveSubagent(name);
   }
 
-  sendPrompt(id: TaskId, input: PromptInput): Promise<void> {
+  sendPrompt(id: TaskId, input: PromptInput): Promise<PromptSendResult> {
     return this.#runner(id).sendPrompt(input);
+  }
+
+  cancelSecretPaste(id: TaskId): Promise<boolean> {
+    return this.#runner(id).cancelSecretPaste();
   }
 
   askBtw(id: TaskId, question: string, recordId?: string): Promise<string> {
@@ -639,8 +646,10 @@ export class TaskPool {
       await this.compactTask(id);
       return { text: "" };
     }
-    // 交接和压缩一样没有 toast，看压缩分隔；待办成功是 toast、失败是 `Error:` 行（runTodoCommand）。
+    // 普通交接和压缩一样看压缩分隔；`--local` 是 omp 19.5+ 的本地交接，等 omp 的本地交接通知并原样返回给界面。
+    // 待办成功是 toast、失败是 `Error:` 行（runTodoCommand）。
     if (cmd.kind === "handoff") {
+      if (cmd.local === true) return { text: await this.#runner(id).handoffLocal() };
       await this.#runner(id).handoff();
       return { text: "" };
     }
@@ -651,6 +660,7 @@ export class TaskPool {
       cmd.kind === "plan" ||
       cmd.kind === "planReview" ||
       cmd.kind === "vibe" ||
+      cmd.kind === "precise" ||
       cmd.kind === "loopStart" ||
       cmd.kind === "loopStop"
     )
@@ -723,6 +733,11 @@ export class TaskPool {
 
   taskGoal(id: TaskId, op: GoalOp, objective?: string): Promise<TaskState["goal"]> {
     return this.#runner(id).goal(op, objective);
+  }
+
+  /** 调整目标的 token 预算（null = 清除）；omp 拒绝时以原文 reject。 */
+  taskGoalBudget(id: TaskId, budget: number | null): Promise<TaskState["goal"]> {
+    return this.#runner(id).setGoalBudget(budget);
   }
 
   /** 任务现在的工作目录：omp 里 `/move` 过的目录 > worktree 根 > 项目路径（TspRunner.cwd）。 */
@@ -808,9 +823,11 @@ export class TaskPool {
       throw new Error("the worktree is shared with another task");
     const project = this.#deps.registry.findProject(runner.record.projectId);
     if (!project) throw new Error(`task ${id} refers to unknown project`);
+    const cwd = runner.cwd;
+    await this.#worktrees().verify(project, worktreePath, worktreeBranch, cwd);
     await this.#deps.beforeTaskClose?.(id);
     await runner.close();
-    await this.#worktrees().remove(project, worktreePath, worktreeBranch);
+    await this.#worktrees().remove(project, worktreePath, worktreeBranch, cwd);
     // cwd 也清掉：它可能在被删的 worktree 里（OSC 7 记的是 omp 当前目录）。
     await this.#deps.registry.updateTask(id, {
       worktreePath: null,

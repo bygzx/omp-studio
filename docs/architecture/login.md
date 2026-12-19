@@ -28,9 +28,10 @@
 
 ## 登出和状态显示
 
-- 徽标按凭据来源分：有 `type: "oauth"` 账号 → `已登录`，元信息是账号名（多个显示 `+N`）；只有 `type: "api_key"` 账号（设置页或终端 `/login` 粘贴的 key）→ `已设置 key`；`authenticated` 但凭据库里没有账号 → `已配置`（元信息 `login.badge.env` + 变量名）：key 来自环境变量、agent 目录 `.env` 或 `models.yml` 的 `apiKey`。这是从 `get_logout_accounts` 为空推出来的，**契约里 `logout` 不返回 `remainingSource`**。例：`~/.omp/agent/.env` 里写了 `HF_TOKEN` 的卡片是"已配置"，不是登录过。
+- 徽标按凭据来源分：有 `type: "oauth"` 账号 → `已登录`，元信息是账号名（多个显示 `+N`）；只有 `type: "api_key"` 账号（设置页或终端 `/login` 粘贴的 key）→ `已设置 key`；`authenticated` 但凭据库里没有账号 → `已配置`（元信息 `login.badge.env` + 变量名）：key 来自环境变量、agent 目录 `.env` 或 `models.yml` 的 `apiKey`。这是从 `get_logout_accounts` 为空推出来的。例：`~/.omp/agent/.env` 里写了 `HF_TOKEN` 的卡片是"已配置"，不是登录过。
 - 元信息里的变量名来自 `shared/provider-keys.ts`；搜索服务 `tavily` / `exa` / `kagi` / `parallel` 也在表里（`environment-variables.md` §3）。实测（omp 18.12.6，真实配置只读，`omp -p --no-session --tools web_search` + 一次性 `--config` 把 `modelRoles.web` 定成 `web/tavily`、`retry.fallbackChains.web: []`）：key 只在 agent 目录 `.env` 的 `TAVILY_API_KEY` 时，内置 `web_search` 走 Tavily（`authMode: api_key`），和装没装 Tavily 的 MCP 服务器无关。
-- `logout`：1 个账号直接退出，多个先让用户选（`login.chooseAccount`）；`LogoutAccount.active` 为 true（omp 说它正被使用）的带"正在使用"徽标（`account-active-<credentialId>`），只有 1 个账号时不弹选择、看不到徽标。
+- `logout`：1 个账号直接退出，多个先让用户选（`login.chooseAccount`）；`LogoutAccount.active` 为 true（omp 说它正被使用）的带"正在使用"徽标（`account-active-<credentialId>`），只有 1 个账号时不弹选择、看不到徽标。`LogoutAccount.connection` 有值时，退出动作名用 `disconnectLabel`，`manage` 链接按 omp 返回的 label / url 展示（走 `openExternal` 的 http/https 白名单）。
+- `logout` 的返回体（`remainingSource` / `signOutError`）原样交给界面：本机凭据删除不等于 provider 上也断开；有 `signOutError` 时说明 provider 撤销失败并给出 `manage` 入口，有 `remainingSource` 时写出仍能取到凭据的来源，两种情况都不当作完整成功（不自动关对话框/不显示为成功）；都没有才是完整成功。登出后照旧作废模型目录缓存并重读账号列表。
 - 清除 API key 就是退出那条 `api_key` 账号：只有 key 账号时按钮写 `清除 key`，有 OAuth 账号时写 `退出登录`。只有环境变量 / 配置文件的没有退出按钮。
 
 ## 多个账号

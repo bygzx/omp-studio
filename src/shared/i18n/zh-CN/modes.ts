@@ -1,6 +1,6 @@
 import type { MessageEntry } from "../index.ts";
 
-// 模式（Plan / Prewalk / Vibe / Loop）胶囊和开关，以及输入框上方状态行里 omp 状态区的那几项（重试倒计时、压缩、中断提示、聚焦子代理、扩展状态）。
+// 模式（Plan / Prewalk / Vibe / Precise / Loop）胶囊和开关，以及输入框上方状态行里 omp 状态区的那几项（重试倒计时、压缩、中断提示、聚焦子代理、扩展状态）。
 export const modes = {
   title: "模式",
   chip: "当前模式",
@@ -8,6 +8,7 @@ export const modes = {
   "name.planPaused": "Plan（已暂停）",
   "name.prewalk": "Prewalk",
   "name.vibe": "Vibe",
+  "name.precise": "Precise",
   "name.loop": "Loop",
   "name.loopCount": "Loop {remaining}/{initial}",
   "name.loopTime": "Loop 剩 {time}",
@@ -18,6 +19,8 @@ export const modes = {
   "plan.review": "重新打开计划评审",
   vibe: "Vibe 模式",
   "vibe.hint": "只读工具集，由 fast / good 两种常驻工作会话代为动手",
+  precise: "Precise 模式",
+  "precise.hint": "Jev 发现偷工减料时自动继续下一轮",
   "prewalk.on": "第一次改文件时换用 smol",
   "prewalk.off": "停用",
   loop: "Loop 模式",
@@ -42,7 +45,7 @@ export const modes = {
   "loop.until": "直到 {command} 成功",
   "loop.while": "只要 {command} 成功",
   "loop.invalid": "次数写 10，时长写 90s、10m 或 1h30m；提示不要以 - 开头（没有次数和条件时也不要以数字开头）。",
-  "blocked.goal": "目标模式开着：先退出目标，才能用 Plan / Vibe / Loop。",
+  "blocked.goal": "目标模式开着：先退出目标，才能用 Plan / Precise / Vibe / Loop。",
   interrupted: "上一轮被中断",
   cancel: "取消",
   "retry.status": "第 {attempt}/{max} 次重试",

@@ -52,4 +52,9 @@ export const login = {
   "badge.key": "已设置 key",
   "badge.configured": "已配置",
   "badge.env": "环境变量",
+  "logout.localRemoved": "已删除本机保存的凭据。",
+  "logout.providerFailed": "没能断开 provider 上的账号：{message}",
+  "logout.manageHint": "可到 provider 页面完成断开：",
+  "logout.remainingSource": "{provider} 仍可通过 {source} 取到凭据，账号没有完全清空。",
+  "logout.failed": "没能退出登录：{message}",
 } satisfies Record<string, MessageEntry>;

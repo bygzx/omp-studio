@@ -71,6 +71,7 @@ export function SessionCost({
       <UsageDialog
         provider={provider}
         credentialPins={credentialPins}
+        usage={usage}
         open={open}
         onClose={() => setUsageDialogOpen(false)}
       />

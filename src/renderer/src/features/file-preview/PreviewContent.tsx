@@ -7,6 +7,7 @@ import { Button } from "../../ui/controls.tsx";
 import { useT } from "../../i18n/use-t.ts";
 import { Markdown } from "../../markdown/index.ts";
 import { CodeBlock } from "../../markdown/CodeBlock.tsx";
+import type { SourceLocation } from "../../markdown/location.ts";
 
 export function baseName(path: string): string {
   const parts = path.split(/[\\/]/).filter((part) => part !== "");
@@ -44,6 +45,8 @@ interface ContentProps {
   isMarkdown: boolean;
   /** 回答里的 mermaid 片段（snippet.ts）：渲染时和回答里一样由代码块画成图。 */
   isMermaid: boolean;
+  /** 回答里的 path:line 位置：文本/源码视图滚动并高亮到该行。 */
+  location?: SourceLocation | undefined;
   onExternal: (() => void) | null;
 }
 
@@ -148,6 +151,7 @@ export function PreviewContent({
   imageRef,
   isMarkdown,
   isMermaid,
+  location,
   onExternal,
 }: ContentProps) {
   const t = useT();
@@ -173,7 +177,7 @@ export function PreviewContent({
       return <ImageView src={src} alt={t("preview.imageAlt", { name })} zoom={zoom} imageRef={imageRef} />;
     }
     case "html":
-      if (source) return <CodeBlock code={file.text ?? ""} lang="html" closed />;
+      if (source) return <CodeBlock code={file.text ?? ""} lang="html" closed focus={location} />;
       return <HtmlFrame html={file.text ?? ""} scripts={scripts} title={t("preview.htmlTitle", { name })} />;
     case "text":
       if (isMermaid)
@@ -185,6 +189,6 @@ export function PreviewContent({
           </div>
         );
       }
-      return <CodeBlock code={file.text ?? ""} lang={ext} closed />;
+      return <CodeBlock code={file.text ?? ""} lang={ext} closed focus={location} />;
   }
 }

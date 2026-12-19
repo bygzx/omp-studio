@@ -21,6 +21,7 @@ import { scrollTopAfter } from "../../../../shared/tsp/scroll-op.ts";
 import { CodePreviewCtx, type PreviewKind } from "../../markdown/code-preview.ts";
 import { CodeQuoteCtx } from "../../markdown/code-quote.ts";
 import { quoteCodeIntoDraft } from "../composer/insert-into-draft.ts";
+import { SecretPasteBar } from "../composer/SecretPasteBar.tsx";
 import { openSnippetPreview } from "../file-preview/index.ts";
 import { useT } from "../../i18n/use-t.ts";
 import { reportErrorNow } from "../../ui/errors.ts";
@@ -251,6 +252,7 @@ function SurfaceBody({ taskId, sf, ctx, scroller, column, surface, jump, line, r
         </div>
         <OverlayScrollbar target={scroller} />
         <Dock taskId={taskId} sf={sf} ctx={ctx} />
+        <SecretPasteBar taskId={taskId} />
         <div className="tsp-layer">
           <Layer taskId={taskId} sf={sf} ctx={ctx} />
         </div>

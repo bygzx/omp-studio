@@ -10,11 +10,27 @@
 // - `/goal pause` → toast "Goal mode paused."；`/goal resume` → "Goal mode resumed."；`/goal drop` 先开 picker "Drop goal?"
 //   （items Yes / No，id 0 / 1），确认后 toast "Goal dropped."；已有目标时再 `/goal <文字>` → toast
 //   "Goal mode is already active. Use /goal to manage it, or /goal drop to start over."（没有 toast 就是创建成功：事实行出现）。
+// - omp 19.8（native TSP）：
+//   · `/goal budget <n|off>` 成功是 `row role=omp.notice.info`（"Goal budget set to <n>." / "Goal budget cleared."），
+//     不再是 toast；warning / error 仍是 `omp.notice.warning` / `omp.notice.error` 行。
+//   · `/goal pause|resume` 与 `Goal dropped.` 走 omp 的 state 状态回执，native TSP 里被隐藏：没有 toast/notice，只看输入框卡片的
+//     目标事实行变化（暂停 / 继续 / 消失）。
+//   · `/goal drop` 的确认是 dock 里的 `omp.overlay.hook-confirm`：标题 `omp.hook-select.title` = "Drop goal?"，两个按钮
+//     `omp.btn`（`button`）`actions.click` = `pick:0`（Yes）/ `pick:1`（No）；旧版的 layer `picker` 仍然兼容。
 // role / 文字是 omp 自己的命名，不在 TSP 规范里：omp 改名这些规则就失效，判断集中在 composer-facts.ts。
 import type { TaskGoal } from "../ipc.ts";
 import type { GoalRecord } from "../omp-output/goal.ts";
 import type { GoalFact } from "./composer-facts.ts";
-import { findNode, liveSurfaces, type TspDocument } from "./document.ts";
+import {
+  findNode,
+  liveSurfaces,
+  nodeRole,
+  plainText,
+  treeNodes,
+  type DocNode,
+  type DocSurface,
+  type TspDocument,
+} from "./document.ts";
 
 const MULTIPLIER: Record<string, number> = { K: 1e3, M: 1e6, B: 1e9 };
 
@@ -25,6 +41,37 @@ export function parseTokenLabel(label: string): number | null {
   const value = Number.parseFloat(match[1]!) * (match[2] === undefined ? 1 : MULTIPLIER[match[2].toUpperCase()]!);
   return Number.isFinite(value) ? Math.round(value) : null;
 }
+
+/** 预算输入框 / `/goal budget` 的解析结果：正整数、清除（off），或三种非法原因。 */
+export type GoalBudgetInput =
+  { kind: "set"; budget: number } | { kind: "clear" } | { kind: "invalid"; reason: "empty" | "not-number" | "range" };
+
+/**
+ * 解析用户输入的 token 预算：正整数（安全整数）或 `off`（清除预算）。omp 的 `/goal budget` 用 parseInt，
+ * "12abc" 会被它当成 12，所以 studio 先按整串严格校验，非数字和非法范围不发给 omp。
+ */
+export function parseGoalBudgetInput(raw: string): GoalBudgetInput {
+  const text = raw.trim();
+  if (text === "") return { kind: "invalid", reason: "empty" };
+  if (/^off$/i.test(text)) return { kind: "clear" };
+  if (/^[+-]?\d+$/.test(text)) {
+    const budget = Number(text);
+    return Number.isSafeInteger(budget) && budget > 0 ? { kind: "set", budget } : { kind: "invalid", reason: "range" };
+  }
+  if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(text)) return { kind: "invalid", reason: "range" };
+  return { kind: "invalid", reason: "not-number" };
+}
+
+/** `/goal budget <预算>` 发出去的原文；`off` 表示清除预算。 */
+export function goalBudgetCommand(input: { kind: "set"; budget: number } | { kind: "clear" }): string {
+  return input.kind === "clear" ? "/goal budget off" : `/goal budget ${input.budget}`;
+}
+
+/** 预算调整成功时 omp 的 toast（实测 18.12.5 goal-budget："Goal budget set to 1500." / 源码 "Goal budget cleared."）。 */
+export const GOAL_BUDGET_TOASTS = {
+  cleared: /^Goal budget cleared\.?$/i,
+  set: (budget: number) => new RegExp(`^Goal budget set to ${budget}\\.?$`, "i"),
+} as const;
 
 /**
  * 事实行 + 会话文件里的记录 → `TaskState.goal`。状态、用量、预算以事实行为准（实时）；目标文字、id、时长来自记录
@@ -54,27 +101,80 @@ export const GOAL_TOASTS = {
   drop: /^Goal dropped\b/i,
 } as const;
 
-/** `/goal drop` 打开的确认选择器（"Drop goal?"，Yes / No）；没开着为 null。`yes` 是 "Yes" 那一项的 id。 */
-export interface GoalDropPrompt {
-  sf: string;
+/** omp 19.8 `omp.overlay.hook-confirm` 里的一个按钮：`id` 是按钮节点（`action` 事件的目标），`act` 是 `actions.click`（pick:0 / pick:1）。 */
+export interface GoalDropChoice {
   id: string;
-  yes: string;
+  act: string;
+}
+
+/**
+ * `/goal drop` 打开的确认框；没开着为 null。
+ * - 旧版（omp 18.12.5）：layer 里的 `picker`（"Drop goal?"，Yes / No 项的 id 是 "0" / "1"），点它是 `activate item`。
+ * - omp 19.8：dock 里的 `omp.overlay.hook-confirm`（标题 "Drop goal?"），Yes / No 是 `omp.btn` 按钮 action `pick:0` / `pick:1`。
+ */
+export type GoalDropPrompt =
+  | { kind: "picker"; sf: string; id: string; yes: string; no: string | null }
+  | { kind: "confirm"; sf: string; id: string; yes: GoalDropChoice; no: GoalDropChoice | null };
+
+/** 按钮 / 选择器项的可见文字（`p.text` 或子节点 `text`）。 */
+function nodeText(surface: DocSurface, node: DocNode): string {
+  const own = plainText(node).trim();
+  if (own !== "") return own;
+  let text = "";
+  for (const child of treeNodes(surface, node.id)) {
+    if (child.id !== node.id && child.k === "text") text += plainText(child);
+  }
+  return text.trim();
+}
+
+/** 旧版 picker：items 的 Yes / No 项 id。 */
+function findDropPicker(surface: DocSurface): GoalDropPrompt | null {
+  if (!surface.nodes.has("layer")) return null;
+  const picker = findNode(
+    surface,
+    (node) => node.k === "picker" && typeof node.p["title"] === "string" && /^Drop goal\b/i.test(node.p["title"]),
+    "layer",
+  );
+  if (!picker || !Array.isArray(picker.p["items"])) return null;
+  let yes: string | null = null;
+  let no: string | null = null;
+  for (const item of picker.p["items"] as readonly unknown[]) {
+    if (item === null || typeof item !== "object" || !("id" in item) || typeof item.id !== "string") continue;
+    const label = "label" in item && typeof item.label === "string" ? item.label.trim() : "";
+    if (/^yes$/i.test(label)) yes = item.id;
+    else if (/^no$/i.test(label)) no = item.id;
+  }
+  if (yes === null) return null;
+  return { kind: "picker", sf: surface.id, id: picker.id, yes, no };
+}
+
+/** omp 19.8 的 hook-confirm：确认框标题必须是 "Drop goal?"，按钮的 action 是 pick:0（Yes）/ pick:1（No）。 */
+function findDropConfirm(surface: DocSurface): GoalDropPrompt | null {
+  const confirm = findNode(surface, (node) => nodeRole(node) === "omp.overlay.hook-confirm");
+  if (!confirm) return null;
+  const title = findNode(surface, (node) => nodeRole(node) === "omp.hook-select.title", confirm.id);
+  if (!title || !/^Drop goal\b/i.test(plainText(title).trim())) return null;
+  let yes: GoalDropChoice | null = null;
+  let no: GoalDropChoice | null = null;
+  for (const node of treeNodes(surface, confirm.id)) {
+    if (node.k !== "button" && nodeRole(node) !== "omp.btn") continue;
+    const actions = node.p["actions"];
+    if (typeof actions !== "object" || actions === null) continue;
+    const act = (actions as Record<string, unknown>)["click"];
+    if (typeof act !== "string" || !act.startsWith("pick:")) continue;
+    const label = nodeText(surface, node);
+    const choice: GoalDropChoice = { id: node.id, act };
+    if (/^yes$/i.test(label) || (label === "" && act === "pick:0")) yes = choice;
+    else if (/^no$/i.test(label) || (label === "" && act === "pick:1")) no = choice;
+  }
+  if (yes === null) return null;
+  return { kind: "confirm", sf: surface.id, id: confirm.id, yes, no };
 }
 
 export function findGoalDropPrompt(doc: TspDocument): GoalDropPrompt | null {
   for (const surface of liveSurfaces(doc)) {
-    if (!surface.nodes.has("layer")) continue;
-    const picker = findNode(
-      surface,
-      (node) => node.k === "picker" && typeof node.p["title"] === "string" && /^Drop goal\b/i.test(node.p["title"]),
-      "layer",
-    );
-    if (!picker || !Array.isArray(picker.p["items"])) continue;
-    for (const item of picker.p["items"] as readonly unknown[]) {
-      if (item === null || typeof item !== "object" || !("id" in item) || typeof item.id !== "string") continue;
-      if ("label" in item && typeof item.label === "string" && /^yes$/i.test(item.label))
-        return { sf: surface.id, id: picker.id, yes: item.id };
-    }
+    const prompt = findDropPicker(surface) ?? findDropConfirm(surface);
+    if (prompt !== null) return prompt;
   }
   return null;
 }

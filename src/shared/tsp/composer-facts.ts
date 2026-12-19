@@ -1,4 +1,4 @@
-// omp 输入框卡片和状态区里 studio 没有直接对应控件的"事实"：模式（Plan / Prewalk / Goal / Vibe / Loop）、扩展写的状态、
+// omp 输入框卡片和状态区里 studio 没有直接对应控件的"事实"：模式（Plan / Prewalk / Goal / Vibe / Precise / Loop）、扩展写的状态、
 // 上一轮被中断的重试提示、自动重试倒计时、压缩进度、聚焦的子代理、实时生成速度。纯函数：从文档一次推出全部，
 // 主进程（模式、扩展状态、目标：要跨"输入框卡片被弹窗换掉"记住，TaskState.composerMode / extStatuses / goal）和渲染进程
 // （其余的，直接跟着文档走）各取所需。
@@ -7,9 +7,11 @@
 // compact-ok,hub-steer,session-tree-summarize}.jsonl，test/tsp-composer-facts.test.ts 逐帧验证）：
 // - 输入框卡片（role `omp.editor`）里的 `status`（role `omp.composer.extras`）下，每个状态行片段是一个 `seg`（role
 //   `omp.composer.fact`），id 的最后一段是片段名（packages/tui/src/status-line/component.ts `describeComposerFacts`）：
-//   · `mode`：同一时刻只显示一种模式，优先级 Plan > Prewalk > Goal > Vibe > Loop（segments.ts `mode.describe`）。文字：
-//     `Plan` / `Plan (paused)`（tone warning）、`Prewalk`、`Goal <已用>[/<预算>]`、`Vibe`、
+//   · `mode`：同一时刻只显示一种模式，优先级 Plan > Prewalk > Goal > Vibe > Precise > Loop（segments.ts `mode.describe`）。文字：
+//     `Plan` / `Plan (paused)`（tone warning）、`Prewalk`、`Goal <已用>[/<预算>]`、`Vibe`、`Precise`（omp 19.6 起）、
 //     `Loop[:] <running|paused|next prompt repeats> [<剩余>/<总数> | <时长> left] [until|while: <命令前 33 字>]`（`/loop` 的命令被 omp 截断）。
+//   · `composer.bar` 可以移除 `mode`（omp 19.7 起），那时 omp 不再发这个片段；plan / vibe / precise 从会话文件最后一条
+//     `mode_change` 补齐（`sessionModeFromChange`，goal 由 GoalStrip 处理；loop / prewalk 不落盘）。
 //   · `hook-<N>`：扩展 `ctx.ui.setStatus(key, text)` 写的状态（key 不在文档里，只有文字）。
 //   git、PR、路径之类别的片段（18.12.5 的 git 事实 `git`）不是这里要的，按片段名区分，不按文字：分支叫 "Vibe" 也不会被当成模式。
 // - 速度：`rate` 节点（role `omp.composer.rate`，`p.value` tok/s，一位小数）在卡片的 `bar` 行里，只有设置 `composer.tokenRate` 开着时才有。
@@ -130,6 +132,7 @@ export function parseModeText(text: string, icon: unknown): ComposerMode | null 
   if (trimmed === "Plan (paused)") return { kind: "plan", paused: true };
   if (trimmed === "Prewalk") return { kind: "prewalk" };
   if (trimmed === "Vibe") return { kind: "vibe" };
+  if (trimmed === "Precise") return { kind: "precise" };
   const goal = parseGoalFact(trimmed, icon);
   if (goal) return { kind: "goal", fact: goal };
   return parseLoop(trimmed);
@@ -245,12 +248,37 @@ export function estimateRetrySeconds(first: RetrySample, now: RetrySample): numb
  * 模式命令都是"切换"：`/plan` 在计划模式里是退出（先到 `Plan (paused)`，再发一次才关闭，已有计划时 omp 先弹确认），`/loop` 在循环开着时是关闭。
  * 所以发之前要看当前模式，生效与否也看模式有没有变成预期的样子，不看 omp 说了什么（成功和被拒都有 toast："Plan mode enabled." / "Exit goal mode first."）。
  */
-export type ModeOp = "plan" | "planReview" | "vibe" | "loopStart" | "loopStop";
+export type ModeOp = "plan" | "planReview" | "vibe" | "precise" | "loopStart" | "loopStop";
 
-/** 发之前就知道不该发的原因（英文，直接作错误显示）；可以发为 null。 */
+/**
+ * 发之前就知道不该发的原因（英文，直接作错误显示）；可以发为 null。
+ * 互斥和顺序照 omp 各命令处理器的检查顺序（omp 19.8 `handlePreciseModeCommand` / `handlePlanModeCommand` /
+ * `handleVibeModeCommand`）：已被占用的模式再发是退出（不算阻塞），想开的模式被别的模式挡着时返回 omp 的原文。
+ */
 export function modeCommandBlocker(op: ModeOp, before: ComposerMode | null): string | null {
   if (op === "loopStart" && before?.kind === "loop") return "loop mode is already on";
   if (op === "loopStop" && before?.kind !== "loop") return "loop mode is not on";
+  if (op === "precise") {
+    if (before?.kind === "precise") return null;
+    if (before?.kind === "plan") return "Exit plan mode first.";
+    if (before?.kind === "vibe") return "Exit vibe mode first.";
+    if (before?.kind === "goal") return "Exit goal mode first.";
+    return null;
+  }
+  if (op === "plan") {
+    if (before?.kind === "plan") return null;
+    if (before?.kind === "goal") return "Exit goal mode first.";
+    if (before?.kind === "vibe") return "Exit vibe mode first.";
+    if (before?.kind === "precise") return "Exit precise mode first.";
+    return null;
+  }
+  if (op === "vibe") {
+    if (before?.kind === "vibe") return null;
+    if (before?.kind === "plan") return "Exit plan mode first.";
+    if (before?.kind === "precise") return "Exit precise mode first.";
+    if (before?.kind === "goal") return "Exit goal mode first.";
+    return null;
+  }
   return null;
 }
 
@@ -265,6 +293,33 @@ export function modeCommandDone(
   if (op === "loopStart") return now?.kind === "loop";
   if (op === "loopStop") return now?.kind !== "loop";
   return modalOpen || !sameComposerMode(before, now);
+}
+
+// ───────── 会话文件里的持久模式（composer.bar 去掉 mode 时） ─────────
+
+/**
+ * omp 会话文件 `mode_change` 记录的 `mode` → 可显示的 `TaskMode`。
+ * goal / goal_paused 不是 composerMode（目标由 GoalStrip 显示）；loop / prewalk 只在进程内存里，不写进会话文件；
+ * 按 omp 恢复会话的规则，`plan_paused` 视为没有模式（session-context.ts）。
+ */
+export function sessionModeFromChange(mode: unknown): TaskMode | null {
+  switch (mode) {
+    case "plan":
+      return { kind: "plan", paused: false };
+    case "vibe":
+      return { kind: "vibe" };
+    case "precise":
+      return { kind: "precise" };
+    default:
+      return null;
+  }
+}
+
+/** 输入框里手敲后会让 omp 记 `mode_change` 的命令（用于尽快回读会话文件，不依赖文档变化）。 */
+const MODE_COMMAND_TEXT = /^\/(?:precise|plan|plan-review|vibe|loop|goal|prewalk)(?:[ \t]|$)/;
+
+export function isModeCommandText(text: string): boolean {
+  return MODE_COMMAND_TEXT.test(text.trimStart());
 }
 
 // ───────── 空闲 loader ─────────

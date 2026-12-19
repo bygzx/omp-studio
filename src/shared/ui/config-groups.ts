@@ -182,6 +182,15 @@ const rules: readonly (readonly [ConfigGroup, readonly Matcher[]])[] = [
 /** 前缀命中了"终端专用"，但差分实测在 rpc-ui 里确实改变了 get_state 的项：单独放出来。 */
 const measuredEffective: ReadonlySet<Matcher> = new Set(["tui.reactions"]);
 
+/**
+ * studio 自己消费的 omp 显示设置：前缀在终端专用名单里，但 studio 的界面（恢复会话补的每轮用量行）会读它，
+ * 必须显示出来让用户能改。omp 19.8 的 display.usage.enabled / display.usage.items 控制每轮用量行；归到"对话行为"。
+ */
+const studioConsumed: ReadonlyMap<Matcher, ConfigGroup> = new Map([
+  ["display.usage.enabled", "behavior"],
+  ["display.usage.items", "behavior"],
+]);
+
 function matches(key: string, matcher: Matcher): boolean {
   return key === matcher || key.startsWith(`${matcher}.`);
 }
@@ -189,6 +198,8 @@ function matches(key: string, matcher: Matcher): boolean {
 /** 这一项放进哪一组；终端专用的返回 null（不显示）。认不出来的落进 "other"。 */
 export function groupOf(key: string): ConfigGroup | null {
   if (measuredEffective.has(key)) return "behavior";
+  const consumed = studioConsumed.get(key);
+  if (consumed !== undefined) return consumed;
   if (terminalOnly.some((matcher) => matches(key, matcher))) return null;
   for (const [group, matchers] of rules) if (matchers.some((matcher) => matches(key, matcher))) return group;
   return "other";

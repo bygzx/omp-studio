@@ -4,7 +4,7 @@
 // 渲染进程发对了事件;另外用 --log 断言它收到了什么。
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { appendFile, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -25,6 +25,8 @@ import {
 
 const root = path.resolve(import.meta.dirname, "..", "..");
 const fakeOmp = path.join(root, "test", "fake-omp", "fake-tsp-omp.ts");
+/** 输入框的粘贴修饰键：mac 是 Cmd，其他平台是 Ctrl。 */
+const pasteMod = process.platform === "darwin" ? "Meta" : "Control";
 
 interface Started {
   launched: LaunchedApp;
@@ -415,14 +417,16 @@ test("审批:omp 的审批门出现时任务是等你确认;底栏只剩 Details
     // 对话长过视口:门照旧停在过程区底部(下面只留 dock 的 --space-3),对话贴底、滚动区滚到底。
     await page.setViewportSize({ width: 900, height: 420 });
     await expect.poll(async () => (await dockLayout(page, "omp.editor.ask.approval")).overflow).toBeGreaterThan(40);
+    // 尺寸变化后吸底由 ResizeObserver 贴回底部（异步一帧）；贴底后再量门和对话末尾的间距。
+    await expect.poll(async () => (await dockLayout(page, "omp.editor.ask.approval")).distance).toBeLessThanOrEqual(1);
+    await expect.poll(async () => Math.round((await dockLayout(page, "omp.editor.ask.approval")).gap)).toBe(17);
     const tall = await dockLayout(page, "omp.editor.ask.approval");
     expect(Math.round(tall.belowGate)).toBe(12);
-    expect(tall.distance).toBeLessThanOrEqual(1);
     expect(Math.round(tall.gap)).toBe(17);
     await page.setViewportSize({ width: 1400, height: 900 });
     // 输入框写的字 Enter 发出去 = omp 的"拒绝并说明理由":send 事件发到 omp 还在的输入框(假 omp 不会因多出的事件失败)。
     const input = page.getByTestId("composer-input");
-    await expect(input).toHaveAttribute("placeholder", /Ctrl\+Enter/);
+    await expect(input).toHaveAttribute("placeholder", /Ctrl\+Enter|⌘↩/);
     await input.fill("先别跑这个");
     await input.press("Enter");
     await expect
@@ -628,7 +632,7 @@ test("输入框附件：大段粘贴折叠成芯片，原文不在输入框里�
     const unlock = await lockClipboard();
     try {
       await launched.app.evaluate(({ clipboard }, text) => clipboard.writeText(text), big);
-      await page.keyboard.press("Control+V");
+      await page.keyboard.press(`${pasteMod}+V`);
       await expect(input).toHaveValue(/#1\u00a0\+30\u00a0(行|lines)/);
     } finally {
       await unlock();
@@ -735,6 +739,9 @@ test("任务运行中点开对话里的图，焦点在输入框时按 Esc 只关
     await input.click();
     await input.pressSequentially("Describe the color of this image in one short sentence.");
     await pasteImage(page, solidPng(40, 30));
+    // 粘贴的图片异步缩放完才进草稿；等它进草稿再回车，否则会按纯文字发送（假 omp 等的是带图片的附件流程）。
+    await expect(page.getByTestId("attachment")).toHaveCount(1);
+    await expect(input).toHaveValue(/#1/);
     await input.press("Enter");
     const thumb = role(page, "omp.user.images").getByTestId("tsp-img-frame");
     await expect(thumb).toHaveCount(1, { timeout: 30_000 });
@@ -786,6 +793,9 @@ test("omp 发来的 SVG 图片按当前主题换好颜色再显示：<img> 里�
     await input.click();
     await input.pressSequentially("Describe the color of this image in one short sentence.");
     await pasteImage(page, solidPng(40, 30));
+    // 粘贴的图片异步缩放完才进草稿；等它进草稿再回车，否则会按纯文字发送（假 omp 等的是带图片的附件流程）。
+    await expect(page.getByTestId("attachment")).toHaveCount(1);
+    await expect(input).toHaveValue(/#1/);
     await input.press("Enter");
     const frame = role(page, "omp.user.images").getByTestId("tsp-img-frame");
     await expect(frame).toHaveCount(1, { timeout: 20_000 });
@@ -860,7 +870,8 @@ test("回答里的本地图片：任务目录里的直接显示、点开在右�
     }
     await menus.nextAction("reveal");
     await page.getByTestId("md-local-image").first().click({ button: "right" });
-    await expect.poll(menus.revealed).toEqual([path.join(projectPath, "shot.png")]);
+    // 定位用实际路径（macOS 的 /var 是 /private/var 的符号链接）。
+    await expect.poll(menus.revealed).toEqual([await realpath(path.join(projectPath, "shot.png"))]);
     await page.getByTestId("md-local-image").first().click();
     await expect(page.getByTestId("file-preview-image")).toBeVisible();
   } finally {
@@ -910,6 +921,13 @@ test("输入框附件：删掉文字里的 #1 芯片就删掉对应的图片；C
   const { launched, cleanup } = await start("task");
   try {
     const { page } = launched;
+    // 等假 omp 发现完成：检测中的准备页盖住整窗，会挡住后面的拖拽条。
+    await expect
+      .poll(() => page.evaluate(() => globalThis.studio.getOmpStatus().then((status) => status.state)), {
+        timeout: 30_000,
+      })
+      .toBe("ready");
+    await expect(page.getByTestId("omp-setup")).toHaveCount(0);
     const input = page.getByTestId("composer-input");
     await input.click();
     await pasteImage(page, solidPng(64, 48));
@@ -926,7 +944,7 @@ test("输入框附件：删掉文字里的 #1 芯片就删掉对应的图片；C
     const unlock = await lockClipboard();
     try {
       await launched.app.evaluate(({ clipboard }, text) => clipboard.writeText(text), big);
-      await page.keyboard.press("Control+Shift+V");
+      await page.keyboard.press(`${pasteMod}+Shift+V`);
       await expect(input).toHaveValue(new RegExp(`line 30`));
     } finally {
       await unlock();
@@ -972,8 +990,8 @@ test('输入框附件：粘贴资源管理器复制的文件 = 文件卡片（�
     const input = page.getByTestId("composer-input");
     await input.click();
     await input.pressSequentially("看 ");
-    await copyFilesToClipboard([file]);
-    await page.keyboard.press("Control+V");
+    await copyFilesToClipboard(launched.app, [file]);
+    await page.keyboard.press(`${pasteMod}+V`);
     const card = page.getByTestId("attachment");
     await expect(card).toHaveCount(1);
     await expect(card).toHaveAttribute("data-kind", "file");
@@ -1706,6 +1724,86 @@ test("用户气泡超过 12 行收起:露出前 12 行和 N more lines,悬停按
   }
 });
 
+/**
+ * 恢复会话的 display.usage 设置用假的 `omp config list --json` 提供：STUDIO_TEST_OMP 的假 omp 把 readyOmp 指到 node，
+ * 主进程在 userData/service 里跑 `node config list --json` 时会加载这里的 config.js（隔离读 schema 时没有 FAKE_OMP_USAGE，返回默认值）。
+ */
+function fakeOmpConfigScript(): string {
+  return `const args = process.argv.slice(2);
+if (args[0] !== "list") {
+  process.stdout.write(JSON.stringify({ key: "", value: null }));
+  process.exit(0);
+}
+const defaults = { enabled: true, items: ["turn.time", "turn.tokens", "turn.cost"] };
+const usage = process.env.FAKE_OMP_USAGE ? { ...defaults, ...JSON.parse(process.env.FAKE_OMP_USAGE) } : defaults;
+const enabled = usage.enabled !== false;
+const items = Array.isArray(usage.items) ? usage.items : defaults.items;
+if (args.includes("--json")) {
+  process.stdout.write(JSON.stringify({
+    "display.usage.enabled": { type: "boolean", description: "", value: enabled },
+    "display.usage.items": { type: "array", description: "", value: items },
+  }));
+} else {
+  process.stdout.write(["[appearance]", "  display.usage.enabled = " + enabled + " (boolean)", "  display.usage.items = " + items.join(",") + " (array)", ""].join(String.fromCharCode(10)));
+}
+`;
+}
+
+/** 用 resume 录制起一个任务，并让 omp config list 返回给定的 display.usage 设置。 */
+async function startRestoredWithUsage(usage: { enabled?: boolean; items?: readonly string[] }) {
+  const agentDir = await mkdtemp(path.join(os.tmpdir(), "omp tsp usage agent "));
+  const sessionFile = path.join(agentDir, "sessions", "--e2e--", "2026-10-20T01-17-16-019Z_resume.jsonl");
+  await mkdir(path.dirname(sessionFile), { recursive: true });
+  await copyFile(path.join(root, "fixtures", "tsp", "resume-session.jsonl"), sessionFile);
+  const userData = await mkdtemp(path.join(os.tmpdir(), "omp tsp usage userdata "));
+  await mkdir(path.join(userData, "service"), { recursive: true });
+  await writeFile(path.join(userData, "service", "config.js"), fakeOmpConfigScript(), "utf8");
+  let started: Started | undefined;
+  const cleanup = async () => {
+    try {
+      await started?.cleanup();
+    } finally {
+      await rm(agentDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+      await rm(userData, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    }
+  };
+  try {
+    started = await start("resume", {
+      PI_CODING_AGENT_DIR: agentDir,
+      FAKE_TSP_SESSION_FILE: sessionFile,
+      STUDIO_USER_DATA: userData,
+      FAKE_OMP_USAGE: JSON.stringify(usage),
+    });
+    const { page } = started.launched;
+    await expect
+      .poll(() => page.evaluate(() => globalThis.studio.getOmpStatus().then((status) => status.state)), {
+        timeout: 30_000,
+      })
+      .toBe("ready");
+    // 先打开设置页读一次 omp 配置（config-store 的全局快照），确认 display.usage 两项在设置里显示出来；
+    // 这样后面打开的恢复会话一定按这份设置渲染，不靠时间等。
+    await page.keyboard.press(`${pasteMod}+,`);
+    await expect(page.getByTestId("settings")).toBeVisible();
+    await page.getByTestId("settings-nav-advanced").click();
+    await page.getByTestId("settings-search").fill("display.usage");
+    await expect(page.getByTestId("cfg-display.usage.enabled")).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId("cfg-display.usage.items")).toBeVisible();
+    await page.getByTestId("settings-search").fill("");
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("settings")).toHaveCount(0);
+    await page.evaluate(async () => {
+      const [project] = await globalThis.studio.listProjects();
+      await globalThis.studio.createTask({ projectId: project!.id });
+    });
+    await openTaskRow(page);
+    await expect(role(page, "omp.user")).toHaveCount(3, { timeout: 30_000 });
+    return { page, cleanup };
+  } catch (error) {
+    await cleanup();
+    throw error;
+  }
+}
+
 test("恢复会话:omp 不重发的每轮用量脚注补回;history.db 里有回顾也不补(omp 恢复时不重放)", async () => {
   test.setTimeout(120_000);
   // 假 omp 回放的是 omp 18.12.4 `--resume` 一个 3 轮会话的实录:旧对话重发了,但没有 omp.turn.usage / omp.recap。
@@ -1783,6 +1881,75 @@ test("恢复会话:omp 不重发的每轮用量脚注补回;history.db 里有回
   } finally {
     await cleanup();
     await rm(agentDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  }
+});
+
+test("恢复会话:display.usage.enabled=false 时不补用量行", async () => {
+  test.setTimeout(120_000);
+  const { page, cleanup } = await startRestoredWithUsage({ enabled: false });
+  try {
+    const restored = page.locator('[data-testid="tsp-view"] [data-role="omp.turn.usage"][data-restored]');
+    // 确认设置已读进主进程、会话附加内容也已读到（不是还没渲染所以暂时没有行）。
+    await expect
+      .poll(() =>
+        page.evaluate(async () => {
+          const item = (await globalThis.studio.getOmpConfig()).items.find(
+            (entry) => entry.key === "display.usage.enabled",
+          );
+          return item?.value;
+        }),
+      )
+      .toBe(false);
+    await expect
+      .poll(() =>
+        page.evaluate(async () => {
+          const taskId = (await globalThis.studio.listTasks())[0]!.id;
+          return (await globalThis.studio.getTspSessionExtras(taskId)).turns.length;
+        }),
+      )
+      .toBe(3);
+    await expect(restored).toHaveCount(0);
+    await expect(role(page, "omp.turn.usage")).toHaveCount(0);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("恢复会话:display.usage.items 只选部分项时补的行只显示选中的项，和实时 omp 一致", async () => {
+  test.setTimeout(120_000);
+  const { page, cleanup } = await startRestoredWithUsage({ items: ["turn.time", "turn.cost"] });
+  try {
+    const usage = page.locator('[data-testid="tsp-view"] [data-role="omp.turn.usage"][data-restored]');
+    await expect(usage).toHaveCount(3);
+    await expect(usage.nth(0)).toHaveText("11.2s · <$0.01 this turn");
+    await expect(usage.nth(1)).toHaveText("47.5s · <$0.01 this turn");
+    await expect(usage.nth(2)).toHaveText("4.7s · <$0.01 this turn");
+    // 没选 token 项：悬停里也没有 token 明细，缓存命中率和完成时刻照 studio 的补法保留。
+    await expect(usage.nth(2)).toHaveAttribute(
+      "title",
+      /^This turn: 4\.7s · <\$0\.01\nCache hit rate 99%\nFinished \d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2}$/,
+    );
+    await expect(usage.nth(2)).not.toContainText("tok");
+  } finally {
+    await cleanup();
+  }
+});
+
+test("恢复会话:display.usage.items 完整显示时恢复行和实时行一致（时间、token、费用）", async () => {
+  test.setTimeout(120_000);
+  const { page, cleanup } = await startRestoredWithUsage({ items: ["turn.time", "turn.tokens", "turn.cost"] });
+  try {
+    const usage = page.locator('[data-testid="tsp-view"] [data-role="omp.turn.usage"][data-restored]');
+    await expect(usage).toHaveCount(3);
+    await expect(usage.nth(0)).toHaveText("11.2s · 2.9K tok · <$0.01 this turn");
+    await expect(usage.nth(1)).toHaveText("47.5s · 2.8K tok · <$0.01 this turn");
+    await expect(usage.nth(2)).toHaveText("4.7s · 1.1K tok · <$0.01 this turn");
+    await expect(usage.nth(2)).toHaveAttribute(
+      "title",
+      /^This turn: 4\.7s · 1,097 tokens \(838 in · 259 out\) · <\$0\.01/,
+    );
+  } finally {
+    await cleanup();
   }
 });
 

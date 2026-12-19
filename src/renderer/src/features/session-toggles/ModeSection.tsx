@@ -1,6 +1,6 @@
-// 模式开关（spec §4.14）：Plan / Vibe / Loop 的开关和输入，Prewalk 的停用。有模式时放在工具行模式胶囊的浮层里（只给当前模式的控件），
-// 没有模式时放在"会话开关"菜单里（三种模式的开关 + Loop 的输入）。
-// 开关只是把封闭的 TaskCommand（`/plan` `/plan-review` `/vibe` `/loop …`）交给主进程，由它发给 omp 并等 omp 的状态行变过去；
+// 模式开关（spec §4.14）：Plan / Vibe / Precise / Loop 的开关和输入，Prewalk 的停用。有模式时放在工具行模式胶囊的浮层里（只给当前模式的控件），
+// 没有模式时放在"会话开关"菜单里（开关 + Loop 的输入）。
+// 开关只是把封闭的 TaskCommand（`/plan` `/plan-review` `/vibe` `/precise` `/loop …`）交给主进程，由它发给 omp 并等 omp 的模式变过去；
 // 界面显示的永远是 TaskState.composerMode（omp 的状态行回读的结果），不在这里假设命令成功。
 // 命令是切换：Plan 开着再发一次是"退出"（先到暂停，再发一次才关闭）、Loop 开着再发是"关闭"，所以每种状态只给对应的那个按钮。
 import { useState } from "react";
@@ -159,6 +159,18 @@ export function ModeSection({ taskId, task }: { taskId: TaskId; task: TaskState 
       onChange={() => runCommand("vibe", { kind: "vibe" })}
     />
   );
+  const preciseRow = (on: boolean) => (
+    <ToggleRow
+      id="precise"
+      label={t("modes.precise")}
+      tip={t("modes.precise.hint")}
+      checked={on}
+      session={false}
+      differs={false}
+      busy={disabled}
+      onChange={() => runCommand("precise", { kind: "precise" })}
+    />
+  );
 
   let body;
   switch (mode?.kind) {
@@ -172,6 +184,7 @@ export function ModeSection({ taskId, task }: { taskId: TaskId; task: TaskState 
           )}
           {planRow(false)}
           {vibeRow(false)}
+          {preciseRow(false)}
           <div className="tg-loop">
             <div className="tg-text" title={t("modes.loop.hint")}>
               <span className="tg-label">{t("modes.loop")}</span>
@@ -213,6 +226,9 @@ export function ModeSection({ taskId, task }: { taskId: TaskId; task: TaskState 
       break;
     case "vibe":
       body = vibeRow(true);
+      break;
+    case "precise":
+      body = preciseRow(true);
       break;
     case "prewalk":
       body = (

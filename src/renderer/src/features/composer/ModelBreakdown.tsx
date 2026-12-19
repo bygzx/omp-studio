@@ -1,6 +1,7 @@
 // 上下文浮层左栏的按模型明细（照 Claude Code 的 Usage → Breakdown）：头一行本会话 token 总数，每个模型的输入 / 输出 / 缓存读取 / 缓存写入、
-// 缓存命中率（没有缓存数据时不显示）和费用。
+// 缓存命中率（没有缓存数据时不显示）、AI credits（会话文件里有 aiu 才显示）和费用。
 // 数据由主进程读会话文件得到（getSessionModelUsage），范围和 omp 的会话统计一致；压缩过时底部另给整个会话（含压缩前）的合计。
+// 缺失计量的提示：unknownCalls/aiuMissing 让 AI credits 显示为下限（末尾 +），tokensMissing 明确提示 token 和美元可能少算。
 // 浮层打开时读一次；打开期间一轮结束（updatedAt 变了）再读。还没有回复（会话文件里没有模型记录）时没有左栏，浮层保持单栏。
 import { useEffect, useState } from "react";
 import type { ModelKey, SessionModelUsage, TaskState } from "../../../../shared/ipc.ts";
@@ -9,7 +10,7 @@ import { describeError } from "../../ui/errors.ts";
 import { deriveComposerFacts, sameComposerFacts } from "../../../../shared/tsp/composer-facts.ts";
 import { useTspDerived } from "../tsp/tsp-store.ts";
 import { formatTokensPerSecond } from "./speed-limit-format.ts";
-import { cacheHitRate, formatCount, formatMoney, formatPercent } from "./usage-format.ts";
+import { cacheHitRate, formatAiuCredits, formatCount, formatMoney, formatPercent } from "./usage-format.ts";
 
 export type ModelUsageLoad =
   { kind: "idle" } | { kind: "ready"; data: SessionModelUsage } | { kind: "error"; error: unknown };
@@ -86,6 +87,9 @@ export function useSpeed(task: TaskState): Speed | null {
 
 export function ModelBreakdown({ task, load }: { task: TaskState; load: ModelUsageLoad }) {
   const t = useT();
+  const tokensMissingCalls = load.kind === "ready" ? (load.data.tokensMissingCalls ?? 0) : 0;
+  const wholeTokensMissingCalls =
+    load.kind === "ready" && load.data.whole !== null ? (load.data.whole.tokensMissingCalls ?? 0) : 0;
   const nameOf = (provider: string, modelId: string) =>
     task.model?.key.provider === provider && task.model.key.modelId === modelId ? task.model.name : modelId;
   return (
@@ -94,6 +98,31 @@ export function ModelBreakdown({ task, load }: { task: TaskState; load: ModelUsa
         <strong className="mb-title">{t("composer.breakdown.title")}</strong>
         {task.sessionUsage !== null && <span className="ctx-num">{formatCount(task.sessionUsage.tokens.total)}</span>}
       </div>
+      {load.kind === "ready" && load.data.aiu !== undefined && (
+        <div
+          className="mb-model-head"
+          data-testid="model-usage-aiu"
+          data-lower-bound={load.data.aiu.unknownCalls > 0 || undefined}
+          title={
+            load.data.aiu.unknownCalls > 0
+              ? t("usage.session.aiuLowerBound", { count: load.data.aiu.unknownCalls })
+              : t("usage.session.aiuTip")
+          }
+        >
+          <span>{t("usage.session.aiu")}</span>
+          <span className="ctx-num">{formatAiuCredits(load.data.aiu)}</span>
+        </div>
+      )}
+      {load.kind === "ready" && load.data.aiu !== undefined && load.data.aiu.unknownCalls > 0 && (
+        <p className="ctx-note" data-testid="model-usage-aiu-lower">
+          {t("usage.session.aiuLowerBound", { count: load.data.aiu.unknownCalls })}
+        </p>
+      )}
+      {load.kind === "ready" && tokensMissingCalls > 0 && (
+        <p className="ctx-note" data-testid="model-usage-tokens-missing">
+          {t("usage.session.tokensMissing", { count: tokensMissingCalls })}
+        </p>
+      )}
       {load.kind === "error" && (
         <p className="ctx-note" role="alert">
           {t("composer.breakdown.failed", { message: describeError(t, load.error) })}
@@ -135,17 +164,46 @@ export function ModelBreakdown({ task, load }: { task: TaskState; load: ModelUsa
                     </dd>
                   </div>
                 )}
+                {row.aiu !== undefined && (
+                  <div>
+                    <dt>{t("usage.session.aiu")}</dt>
+                    <dd
+                      className="ctx-num"
+                      data-testid="model-usage-aiu-row"
+                      data-lower-bound={row.aiu.unknownCalls > 0 || undefined}
+                      title={
+                        row.aiu.unknownCalls > 0
+                          ? t("usage.session.aiuLowerBound", { count: row.aiu.unknownCalls })
+                          : t("usage.session.aiuTip")
+                      }
+                    >
+                      {formatAiuCredits(row.aiu)}
+                    </dd>
+                  </div>
+                )}
               </dl>
             </section>
           );
         })}
       {load.kind === "ready" && load.data.whole !== null && (
-        <p className="ctx-note" data-testid="model-usage-whole">
-          {t("composer.breakdown.whole", {
-            tokens: formatCount(load.data.whole.total),
-            cost: formatMoney(load.data.whole.cost),
-          })}
-        </p>
+        <>
+          <p className="ctx-note" data-testid="model-usage-whole">
+            {t("composer.breakdown.whole", {
+              tokens: formatCount(load.data.whole.total),
+              cost: formatMoney(load.data.whole.cost),
+            })}
+          </p>
+          {load.data.whole.aiu !== undefined && (
+            <p className="ctx-note" data-testid="model-usage-whole-aiu">
+              {t("usage.session.wholeAiu", { aiu: formatAiuCredits(load.data.whole.aiu) })}
+            </p>
+          )}
+          {wholeTokensMissingCalls > 0 && (
+            <p className="ctx-note" data-testid="model-usage-whole-tokens-missing">
+              {t("usage.session.tokensMissing", { count: wholeTokensMissingCalls })}
+            </p>
+          )}
+        </>
       )}
     </div>
   );

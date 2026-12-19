@@ -13,32 +13,6 @@
   bottom: 0;
 }
 
-/* 状态点：8px，和侧栏同一套形状——进行中实心带呼吸光晕，完成空心圆，出错实心红，取消空心灰 */
-.agents-dot {
-  flex: none;
-  box-sizing: border-box;
-  width: 8px;
-  height: 8px;
-  border: 1.5px solid var(--st-done);
-  border-radius: var(--radius-pill);
-}
-.agents-dot[data-status="running"] {
-  border: 0;
-  background: var(--st-running);
-  box-shadow: 0 0 0 3px var(--accent-soft);
-  /* sb-halo 定义在 sidebar.css（keyframes 全局可用），0% 帧即静态终态 */
-  animation: sb-halo var(--dur-breathe) var(--tick-breathe) infinite;
-  animation-play-state: var(--play-state);
-}
-.agents-dot[data-status="failed"] {
-  border: 0;
-  background: var(--st-error);
-}
-.agents-dot[data-status="aborted"] {
-  border-color: var(--text-3);
-  border-style: dashed;
-}
-
 /* 后台驱动 omp 的 Agent Hub 时：面板顶部一条"正在发给 X"，点不到任何操作（按钮自己 disabled） */
 .agents-driving {
   display: flex;
@@ -110,7 +84,7 @@
   display: flex;
   flex: none;
   flex-direction: column;
-  gap: 1px;
+  gap: var(--space-0-5);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -118,22 +92,33 @@
 }
 /* 窄面板（900 宽窗口里约 320px）：行里放不下名字、标签、Ctx 和状态，先收起 Ctx（详情的上下文条仍有） */
 @container (max-width: 360px) {
-  .agents-row .agents-ctx {
+  .agents-row .agents-ctx,
+  .agents-row .agents-progress-sep {
     display: none;
+  }
+  .agents-row .agents-row-foot {
+    margin-top: 0;
+  }
+  .agents-row .agents-row-name {
+    max-width: 100%;
   }
 }
 .agents-item {
   display: flex;
   align-items: center;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   transition: background var(--dur-instant) var(--ease-out);
 }
 .agents-item:hover {
   background: var(--bg-hover);
 }
-.agents-item:active,
-.agents-item[data-current="true"] {
+.agents-item:active {
   background: var(--bg-active);
+}
+/* 选中行：强调色淡底 + 左侧 2px 强调条（同侧栏任务行选中态）；放在 hover/active 之后，按下时保持选中底 */
+.agents-item[data-current="true"] {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 .agents-row {
   display: flex;
@@ -141,7 +126,7 @@
   align-items: flex-start;
   gap: var(--space-2-5);
   min-width: 0;
-  padding: var(--space-2);
+  padding: var(--space-2-5);
   font: inherit;
   font-size: var(--fs-sm);
   line-height: var(--lh-sm);
@@ -149,76 +134,105 @@
   text-align: left;
   background: transparent;
   border: 0;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   cursor: pointer;
-}
-.agents-row .agents-dot {
-  /* 和第一行文字的中线对齐 */
-  margin-top: calc((var(--lh-sm) - 8px) / 2);
 }
 .agents-row:focus-visible {
   outline: 3px solid var(--focus-ring);
   outline-offset: -3px;
 }
+/* 身份块：列表行 28px、详情头 32px；名字 hash 取 --chart-N 的淡色底 + 内描边，字形用 --text-2 保证浅底可读 */
+.agents-avatar {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  overflow: hidden;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-strong);
+  line-height: 1;
+  color: var(--text-2);
+  background: color-mix(in srgb, var(--hue, var(--text-3)) 12%, var(--bg-raised));
+  border-radius: var(--radius-lg);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--hue, var(--text-3)) 22%, transparent);
+  user-select: none;
+}
+/* 行主体 3 列网格：标题 | 用时 | 状态/进度；第三行放 Ctx 与进度（进度节点紧跟用时，保持 DOM 邻接，视觉在第三行右侧） */
 .agents-row-main {
-  display: flex;
+  display: grid;
   flex: 1;
-  flex-direction: column;
-  gap: var(--space-0-5);
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: var(--space-1-5);
   min-width: 0;
 }
 .agents-row-head {
   display: flex;
+  grid-row: 1;
+  grid-column: 1;
   align-items: center;
   gap: var(--space-1-5);
   min-width: 0;
 }
-/* 名字按自己的宽度，不被标签挤（最多占一行的 60%，再长才省略）；窄面板里先让标签省略：名字是这一行最要紧的（2026-10-29） */
+/* 名字按自己的宽度，不被标签挤（最多占一行的 55%，再长才省略）；窄面板里先让标签省略：名字是这一行最要紧的（2026-10-29） */
 .agents-row-name {
   flex: none;
-  max-width: 60%;
+  max-width: 55%;
   overflow: hidden;
-  font-weight: var(--fw-medium);
+  font-size: var(--fs-base);
+  line-height: var(--lh-base);
+  font-weight: var(--fw-strong);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* 同 Badge 的高、字号、字重、圆角、底色；不用 <Badge>：标签在窄面板里要能收缩省略，Badge 是 flex: none */
+/* 描边小胶囊（18px、11px 字）；不用 <Badge>：标签在窄面板里要能收缩省略，Badge 是 flex: none */
 .agents-chip {
   flex: 0 1 auto;
   min-width: 0;
-  height: 20px;
+  height: 18px;
   overflow: hidden;
-  padding: 0 var(--space-1-5);
-  font-size: var(--fs-xs);
+  padding: 0 var(--space-1);
+  font-size: var(--fs-2xs);
   font-weight: var(--fw-medium);
-  line-height: 20px;
-  color: var(--text-2);
+  line-height: 18px;
+  color: var(--text-3);
   text-overflow: ellipsis;
   white-space: nowrap;
-  background: var(--bg-active);
-  border-radius: var(--radius-md);
+  background: transparent;
+  border-radius: var(--radius-sm);
+  box-shadow: inset 0 0 0 1px var(--border);
 }
-/* 选中行底色也是 --bg-active，给标签换表面底 + 极浅内边保持层次 */
+/* 选中行里换成强调色描边 + 字色 */
 .agents-item[data-current="true"] .agents-chip {
-  background: var(--bg-raised);
-  box-shadow: inset 0 0 0 1px var(--border-subtle);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent);
 }
-/* 右端遥测集群（Ctx + 用时 + 状态/进度环）统一靠右，与左侧身份清晰分开 */
+/* 右端遥测集群：用时（第 2 列）与状态/进度（第 3 列）靠右；meta 本身 display: contents，让子项参与行网格 */
 .agents-row-meta {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: var(--space-2);
-  margin-left: auto;
-  padding-left: var(--space-2);
+  display: contents;
 }
-/* 右端状态 / 进度环占一样宽、靠右：状态文字和"66%"互换时左边的用时不跟着横跳（2026-11-09 仓库所有者：行一直闪） */
+/* 右上状态：6px 圆点 + 状态词；不再固定 min-width: 5em（状态与进度不再互换位置） */
 .agents-row-status {
-  flex: none;
-  min-width: 5em;
+  display: inline-flex;
+  grid-row: 1;
+  grid-column: 3;
+  align-items: center;
+  justify-self: end;
+  gap: var(--space-1);
   font-size: var(--fs-xs);
+  line-height: var(--lh-xs);
   color: var(--text-3);
-  text-align: right;
+  white-space: nowrap;
+}
+.agents-row-status::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  background: currentColor;
+  border-radius: var(--radius-pill);
 }
 .agents-row-status[data-status="running"],
 .agents-row-status[data-status="pending"] {
@@ -229,23 +243,43 @@
 }
 /* 用时在右端状态的左边（2026-11-08 仓库所有者：原来在详情的统计格里） */
 .agents-row-time {
-  flex: none;
+  grid-row: 1;
+  grid-column: 2;
+  justify-self: end;
   font-size: var(--fs-xs);
+  line-height: var(--lh-xs);
   color: var(--text-3);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
-/* 运行中有完成度估计时右端是进度环 + 百分比（照 Tern 里 omp 的子代理磁贴）。 */
+/* 运行中有完成度估计时在第三行显示进度环 + 百分比（照 Tern 里 omp 的子代理磁贴） */
 .agents-progress {
   display: inline-flex;
+  grid-row: 3;
+  grid-column: 3;
   align-items: center;
-  justify-content: flex-end;
+  justify-self: end;
   gap: var(--space-1);
-  font-weight: var(--fw-strong);
+  margin-top: var(--space-0-5);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-xs);
+  font-weight: var(--fw-medium);
+  color: var(--text-2);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* Ctx 与进度之间的 1px 竖线 */
+.agents-progress-sep {
+  flex: none;
+  width: 1px;
+  height: 10px;
+  background: var(--border);
 }
 .agents-progress svg {
+  flex: none;
   width: var(--space-3);
   height: var(--space-3);
+  color: var(--accent);
 }
 .agents-progress circle {
   fill: none;
@@ -256,21 +290,40 @@
 }
 .agents-progress .fl {
   stroke: currentColor;
+  stroke-linecap: round;
   transform: rotate(-90deg);
   transform-origin: center;
   transition: stroke-dasharray var(--dur-slow) var(--ease-out);
 }
 .agents-row-line {
+  grid-row: 2;
+  grid-column: 1 / 4;
+  min-width: 0;
+  margin-top: var(--space-0-5);
   overflow: hidden;
   font-size: var(--fs-xs);
   line-height: var(--lh-xs);
-  color: var(--text-3);
+  color: var(--text-2);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .agents-row-tool {
   font-weight: var(--fw-medium);
   color: var(--text-2);
+}
+/* 第三行：Ctx 条 + 百分比；有完成度估计时同一行右侧放进度环，用 1px 竖线分隔 */
+.agents-row-foot {
+  display: flex;
+  grid-row: 3;
+  grid-column: 1;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  margin-top: var(--space-0-5);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-xs);
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
 }
 
 /* 详情（独立滚动区内） */
@@ -280,7 +333,7 @@
   gap: var(--space-3-5);
   min-width: 0;
 }
-/* 头部：左双行（上名字、下模型 · 思考强度 + 徽章）+ 右按钮组固定右上，窄面板不互相挤压 */
+/* 头部：左身份块（32px）+ 名字/模型上下排 + 右按钮组固定右上，窄面板不互相挤压 */
 .agents-detail-head {
   display: flex;
   align-items: flex-start;
@@ -291,13 +344,25 @@
 .agents-detail-id {
   display: flex;
   flex: 1;
+  align-items: center;
+  gap: var(--space-2-5);
+  min-width: 0;
+}
+.agents-detail-id .agents-avatar {
+  width: 32px;
+  height: 32px;
+  font-size: var(--fs-sm);
+}
+.agents-detail-id-text {
+  display: flex;
+  flex: 1;
   flex-direction: column;
   gap: var(--space-0-5);
   min-width: 0;
 }
 .agents-detail-name {
   overflow: hidden;
-  font-size: var(--fs-base);
+  font-size: var(--fs-prose);
   line-height: var(--lh-base);
   font-weight: var(--fw-strong);
   color: var(--text);
@@ -540,7 +605,7 @@
   flex: none;
   align-items: center;
   gap: var(--space-1);
-  font-size: var(--fs-2xs);
+  font-size: var(--fs-xs);
   color: var(--text-3);
   font-variant-numeric: tabular-nums;
 }

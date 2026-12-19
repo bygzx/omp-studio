@@ -5,7 +5,7 @@ import {
   modelPriceCell,
   modelPriceLine,
 } from "../src/renderer/src/features/composer/model-groups.ts";
-import { nextThinkingLevel } from "../src/renderer/src/features/composer/thinking-levels.ts";
+import { nextThinkingLevel, thinkingLabel } from "../src/renderer/src/features/composer/thinking-levels.ts";
 import { clampThinkingLevel, thinkingLevelOptions } from "../src/shared/ui/new-task-default.ts";
 
 const model = (patch: Partial<ModelOption> = {}): ModelOption => ({
@@ -31,7 +31,7 @@ describe("thinkingLevelOptions", () => {
       "max",
     ]);
   });
-  it("草稿：omp 没给思考配置时退回全部 effort", () => {
+  it("草稿：omp 没给思考配置时退回普通 effort（不猜 persistent）", () => {
     expect(thinkingLevelOptions(model({ thinkingEfforts: null }), null)).toEqual([
       "auto",
       "minimal",
@@ -40,6 +40,22 @@ describe("thinkingLevelOptions", () => {
       "high",
       "xhigh",
       "max",
+    ]);
+  });
+  it("草稿：模型声明了 persistent 才列出它，排在 max 之后", () => {
+    expect(thinkingLevelOptions(model({ thinkingEfforts: ["low", "high", "persistent"] }), null)).toEqual([
+      "auto",
+      "low",
+      "high",
+      "persistent",
+    ]);
+  });
+  it("任务：omp 报出 persistent 时也列出", () => {
+    expect(thinkingLevelOptions(model(), ["off", "auto", "low", "persistent"])).toEqual([
+      "auto",
+      "off",
+      "low",
+      "persistent",
     ]);
   });
   it("任务：用 omp 报告的列表（含 auto、off），按界面顺序", () => {
@@ -79,6 +95,27 @@ describe("clampThinkingLevel（真实 omp 18.12.2 的实测：efforts low/high/m
     expect(clampThinkingLevel("low", [])).toBeNull();
     expect(clampThinkingLevel("off", supported)).toBeNull();
     expect(clampThinkingLevel("auto", supported)).toBeNull();
+  });
+});
+
+describe("persistent 不是普通深度（omp clampThinkingLevelForModel 的专门回退）", () => {
+  it("模型支持 persistent：原样保留", () => {
+    expect(clampThinkingLevel("persistent", ["auto", "low", "high", "persistent"], "high")).toBe("persistent");
+  });
+  it("模型不支持：只回退到模型声明且受支持的默认档位", () => {
+    expect(clampThinkingLevel("persistent", ["auto", "low", "high", "max"], "high")).toBe("high");
+    expect(clampThinkingLevel("persistent", ["auto", "high", "max"], "low")).toBeNull();
+  });
+  it("模型不支持且没有声明默认档位：无档位，不会按距离钳成 max", () => {
+    expect(clampThinkingLevel("persistent", ["auto", "low", "high", "max"], null)).toBeNull();
+    expect(clampThinkingLevel("persistent", ["auto", "low", "high", "max"])).toBeNull();
+    expect(clampThinkingLevel("persistent", [], null)).toBeNull();
+  });
+});
+
+describe("显示文案", () => {
+  it("persistent 有对应的 i18n 文案 key", () => {
+    expect(thinkingLabel.persistent).toBe("thinking.persistent");
   });
 });
 

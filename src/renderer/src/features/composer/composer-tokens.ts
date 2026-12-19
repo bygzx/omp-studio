@@ -6,8 +6,9 @@
 // 控制字符都是零宽的，所以文本框里的字符和后面画芯片底色的那一层逐字对应。
 // 显示编号（displayNumber）是所有附件共用的一个计数（图片、文件、粘贴依次 #1..#N），卡片和芯片一致；
 // 草稿文字和发给 omp 的仍是各类自己的编号（omp 的图片 / 粘贴各有一套），发送时的转换不变。
-import type { ComposerFile, PromptImage, RestoredDraft } from "../../../../shared/ipc.ts";
+import type { ComposerFile, PersistedDraft, PromptImage, RestoredDraft } from "../../../../shared/ipc.ts";
 import { fileSlot } from "../../../../shared/composer-files.ts";
+import { redactSecretCandidates } from "../../../../shared/tsp/secret-paste.ts";
 
 export interface DraftImage extends PromptImage {
   /** 缩放后的像素尺寸；队列撤回的图片没有。 */
@@ -275,13 +276,16 @@ export function draftFromRestored(restored: readonly RestoredDraft[]): Draft {
   );
 }
 
+/** 发送协议里的文件引用：只有主进程登记表 id 和显示用名字 / 大小，恢复时核对出的 UI 状态不随发送载荷走。 */
+export type SubmissionFile = Omit<DraftFile, "status">;
+
 export interface Submission {
   /** 粘贴占位符已换回原文、图片占位符按出现的编号重排后的文字（没有 trim）。 */
   text: string;
   /** 被文字引用的图片，下标 + 1 就是占位符里的编号。 */
   images: DraftImage[];
   /** 被文字引用的文件；文字里对应的位置是 `fileSlot(下标 + 1)`，主进程换成 `@"路径"`。 */
-  files: DraftFile[];
+  files: SubmissionFile[];
 }
 
 /** 发给 omp 的内容（omp 的 `getExpandedText` + 提交时对没引用的图片的处理，`oHt`）。 */
@@ -289,6 +293,7 @@ export function buildSubmission(draft: Draft): Submission {
   const spans = scanTokens(draft.text, draft);
   const images = renumber(draft.images, spans, "image");
   const files = renumber(draft.files, spans, "file");
+  const submissionFiles: SubmissionFile[] = files.kept.map(({ id, name, size }) => ({ id, name, size }));
   let text = "";
   let cursor = 0;
   for (const span of spans) {
@@ -301,7 +306,7 @@ export function buildSubmission(draft: Draft): Submission {
     cursor = span.end;
   }
   text += draft.text.slice(cursor);
-  return { text, images: images.kept, files: files.kept };
+  return { text, images: images.kept, files: submissionFiles };
 }
 
 const attachmentMarkerPattern = /\[Image #[1-9]\d*(?:,[^\]\n]*)?\]|\uE000file:\d+\uE001/g;
@@ -314,11 +319,54 @@ export function historyText(draft: Draft): string {
     .trim();
 }
 
-/** 草稿落盘的文字（附件和粘贴原文不落盘）：粘贴换回原文、图片占位符去掉；超过 limit 个字符时退回带占位符的文字。 */
+/**
+ * 草稿落盘的文字（附件和粘贴原文不落盘）：粘贴换回原文、图片占位符去掉；超过 limit 个字符时退回带占位符的文字。
+ * 凭据形状的候选片段在 api / 历史 / omp 保护确认之前也不写进 drafts.json（落盘先用占位符，内存里的草稿仍完整）。
+ */
 export function persistedText(draft: Draft, limit: number): string {
-  if (draft.images.length === 0 && draft.files.length === 0 && draft.pasteCounter === 0) return draft.text;
-  const expanded = buildSubmission(draft).text.replace(attachmentMarkerPattern, "");
-  return expanded.length <= limit ? expanded : draft.text;
+  const raw =
+    draft.images.length === 0 && draft.files.length === 0 && draft.pasteCounter === 0
+      ? draft.text
+      : (() => {
+          const expanded = buildSubmission(draft).text.replace(attachmentMarkerPattern, "");
+          return expanded.length <= limit ? expanded : draft.text;
+        })();
+  return redactSecretCandidates(raw);
+}
+
+/**
+ * 草稿 → 主进程持久化的结构化状态：文字里的占位符就是芯片位置和编号关系，图片 / 文件 / 粘贴原文一起带上。
+ * 文件只有 id / 名字 / 大小 / 状态，路径仍只在主进程（composer-files.ts）。
+ */
+export function toPersistedDraft(draft: Draft): PersistedDraft {
+  return {
+    text: draft.text,
+    images: draft.images.map((image) => ({ ...image })),
+    files: draft.files.map((file) => ({ ...file })),
+    pastes: Object.fromEntries(Object.entries(draft.pastes).map(([n, content]) => [String(n), content])),
+    pasteCounter: draft.pasteCounter,
+  };
+}
+
+/** 主进程存盘的草稿 → 内存草稿；占位符和附件对不上的部分按 reconcileDraft 清理，粘贴编号只增不减。 */
+export function draftFromPersisted(saved: PersistedDraft): Draft {
+  const images: DraftImage[] = (saved.images ?? []).map((image) => ({ ...image }));
+  const files: DraftFile[] = (saved.files ?? []).map((file) => ({ ...file }));
+  const pastes: Record<number, string> = {};
+  for (const [key, content] of Object.entries(saved.pastes ?? {})) {
+    const n = Number(key);
+    if (Number.isInteger(n) && n > 0 && typeof content === "string") pastes[n] = content;
+  }
+  const maxPaste = Math.max(0, ...Object.keys(pastes).map(Number));
+  const counter =
+    typeof saved.pasteCounter === "number" && Number.isFinite(saved.pasteCounter) ? Math.floor(saved.pasteCounter) : 0;
+  return reconcileDraft({
+    text: typeof saved.text === "string" ? saved.text : "",
+    images,
+    files,
+    pastes,
+    pasteCounter: Math.max(counter, maxPaste),
+  });
 }
 
 // ───── 显示文本（view）：占位符 ↔ 芯片 ─────
@@ -493,7 +541,7 @@ export function formatFileSize(bytes: number): string {
 }
 
 /** 给界面显示用（第一句话的气泡）：文件占位符换成 `@名字`，不暴露路径。 */
-export function slotsToNames(text: string, files: readonly DraftFile[]): string {
+export function slotsToNames(text: string, files: readonly Pick<DraftFile, "name">[]): string {
   return text.replace(/\uE000file:(\d+)\uE001/g, (whole, n: string) => {
     const file = files[Number(n) - 1];
     return file === undefined ? whole : `@${file.name}`;

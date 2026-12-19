@@ -1234,6 +1234,34 @@ button.tsp-sh-fold:focus-visible {
   flex: 1 1 50%;
   min-width: 0;
 }
+/* wrap=false：每行一行不折行，整块 diff 一个横向滚动区（所有行、两侧一起滚），不强行折行 */
+.tsp-diff.nowrap {
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.tsp-diff.nowrap .tsp-diff-body {
+  width: max-content;
+  min-width: 100%;
+}
+.tsp-diff.nowrap .tsp-dl {
+  white-space: pre;
+  overflow-wrap: normal;
+}
+/* 分栏 + 不折行：两列等宽网格，左右两侧作为同一行的格子（display: contents），分隔行跨两列 */
+.tsp-diff.split.nowrap .tsp-diff-body {
+  display: grid;
+  grid-template-columns: minmax(var(--tsp-diff-col, 20ch), 1fr) minmax(var(--tsp-diff-col, 20ch), 1fr);
+}
+.tsp-diff.split.nowrap .tsp-dr {
+  display: contents;
+}
+.tsp-diff.split.nowrap .tsp-dl.half {
+  flex: none;
+  min-width: 0;
+}
+.tsp-diff.split.nowrap .tsp-dsep {
+  grid-column: 1 / -1;
+}
 .tsp-dl[data-kind="nil"] {
   background: var(--bg-hover);
 }
@@ -2279,6 +2307,21 @@ button.tsp-sh-fold:focus-visible {
   display: inline-flex;
   flex: none;
   color: var(--tsp-tool-c);
+}
+/* omp 的 expired（wait 超时等没有结果的调用）：图标划一道删除线，和 Tern 一样一眼看出它已结束 */
+.tsp-tool[data-expired] .tsp-tool-ic {
+  position: relative;
+}
+.tsp-tool[data-expired] .tsp-tool-ic::after {
+  content: "";
+  position: absolute;
+  left: -1px;
+  right: -1px;
+  top: 50%;
+  height: 1.5px;
+  margin-top: -0.75px;
+  border-radius: 1px;
+  background: currentColor;
 }
 .tsp-tool.st-done .tsp-tool-ic,
 .tsp-tool.st-pending .tsp-tool-ic {
@@ -3403,6 +3446,89 @@ button.tsp-sh-fold:focus-visible {
   color: var(--text-3);
   font-size: var(--fs-xs);
 }
+/* 19.8 的 /jobs 弹窗（omp.jobs.bar → omp.jobs.tabs + omp.jobs.detail）：标签条横跨卡片，标签多了横滚不挤掉详情；
+   当前标签的强调下划线贴在标签条自己的底部，时长 badge 淡色等宽数字，× 是单独的关闭按钮（不触发切换）。 */
+.tsp-row[data-role="omp.jobs.bar"] {
+  flex: none;
+  gap: var(--space-3);
+  align-items: center;
+  min-width: 0;
+  padding: var(--space-3) var(--space-5);
+  box-shadow: inset 0 -1px 0 var(--border-subtle);
+}
+.tsp-icon[data-role="omp.jobs.prefix"] {
+  flex: none;
+  color: var(--text-3);
+}
+.ui-tabs[data-role="omp.jobs.tabs"] {
+  flex: 1 1 auto;
+  gap: var(--space-4);
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border-bottom: 0;
+  scrollbar-width: thin;
+}
+.ui-tabs[data-role="omp.jobs.tabs"] .ui-tab {
+  flex: none;
+  white-space: nowrap;
+}
+.ui-tabs[data-role="omp.jobs.tabs"] .ui-tab[aria-selected="true"]::after {
+  bottom: 0;
+  background: var(--accent);
+}
+.tsp-col[data-role="omp.jobs.run"] {
+  gap: var(--space-3);
+  min-width: 0;
+}
+.tsp-row[data-role="omp.jobs.source"] {
+  min-height: var(--control-h-sm);
+}
+/* 通用 tabs 的 icon / badge / close（omp 19.8 的 tabs 项）：icon 的墨色跟 tone（[data-tone] 设 --tsp-tc），
+   badge 是紧跟标签的淡色小字（如作业时长），close 是独立的 ×（不套在 tab 按钮里）。 */
+.tsp-tab-item {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.ui-tab .tsp-ico {
+  flex: none;
+  color: var(--tsp-tc, currentColor);
+}
+.ui-tab-badge {
+  flex: none;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-regular);
+  font-variant-numeric: tabular-nums;
+}
+.ui-tab-close {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-3);
+  font: inherit;
+  font-size: var(--fs-sm);
+  line-height: 1;
+  cursor: pointer;
+}
+.ui-tab-close:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.ui-tab-close:focus-visible {
+  box-shadow: 0 0 0 2px var(--focus-ring);
+  outline: none;
+}
+/* 19.8 dock 的逐作业行由 node-blank.ts 的 isHiddenDockJob 不画（studio 药丸取代），缩略终端行（console.*）照常画。 */
 
 /* 子代理 / 后台作业的磁贴（Task、wait 的 body） */
 .tsp-row[data-role="omp.job.tiles"] {
@@ -3486,4 +3612,23 @@ button.tsp-sh-fold:focus-visible {
 .tsp-surface[data-driving] .tsp-scroller {
   opacity: 0.45;
   pointer-events: none;
+}
+
+/* secret 粘贴确认框旁边的取消发送条（omp 的确认框本身在 dock 里原生画） */
+.secret-paste-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: min(100% - 2 * var(--gutter), var(--content-w));
+  margin: 0 auto var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-lg);
+  background: var(--bg-sunken);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+.secret-paste-bar > span {
+  flex: 1;
+  min-width: 0;
 }

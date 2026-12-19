@@ -22,7 +22,7 @@ export type ModelCommand =
   | { kind: "omp" };
 
 /** `sonnet:high` → 词 `sonnet`、档位 `high`；档位不是 omp 的几个档位名时 `:` 当作模型 id 的一部分（如 `ollama/llama3:8b`）。 */
-const LEVEL_SUFFIX = /^(.*\S):(off|minimal|low|medium|high|xhigh|max|auto)$/i;
+const LEVEL_SUFFIX = /^(.*\S):(off|minimal|low|medium|high|xhigh|max|persistent|auto)$/i;
 
 export function parseModelArg(args: string): { term: string; level: TaskThinkingLevel | null } {
   const match = LEVEL_SUFFIX.exec(args.trim());

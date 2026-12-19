@@ -45,6 +45,15 @@ describe("omp-studio 设置分组", () => {
       expect(isTerminalOnly(key), key).toBe(true);
   });
 
+  it("studio 恢复会话用量行消费的 display.usage.enabled / display.usage.items 放出来，归到对话行为", () => {
+    expect(groupOf("display.usage.enabled")).toBe("behavior");
+    expect(groupOf("display.usage.items")).toBe("behavior");
+    // 其他 display.* 仍按终端外观隐藏；精确匹配不误伤同前缀。
+    expect(isTerminalOnly("display.hideToolActivity")).toBe(true);
+    expect(isTerminalOnly("display.usage")).toBe(true);
+    expect(isTerminalOnly("display.usage.enabled.extra")).toBe(true);
+  });
+
   it("前缀是终端专用、但实测在 rpc-ui 里起作用的 tui.reactions 要显示", () => {
     expect(groupOf("tui.reactions")).toBe("behavior");
     expect(groupOf("tui.mouse")).toBeNull();

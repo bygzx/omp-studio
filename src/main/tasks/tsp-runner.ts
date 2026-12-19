@@ -14,6 +14,7 @@ import type {
   ModelOption,
   Project,
   PromptInput,
+  PromptSendResult,
   RestoredDraft,
   RestoredQueue,
   SessionTreeView,
@@ -53,6 +54,14 @@ import { hasQueuedMessages } from "../../shared/tsp/queue-restore.ts";
 import { queuedSubmitTarget } from "../../shared/tsp/queue-submit.ts";
 import { clearEditorEvent, foreignEditorText } from "../../shared/tsp/editor-prefill.ts";
 import { followUpText } from "../../shared/tsp/queue-command.ts";
+import {
+  composerEditorState,
+  editorHasSecretAtoms,
+  findSecretPastePrompt,
+  mayContainSecret,
+  pasteKeys,
+  redactSecretCandidates,
+} from "../../shared/tsp/secret-paste.ts";
 import {
   appendEditorEvent,
   editorDraft,
@@ -94,7 +103,12 @@ import { pathKey, SessionFileTakenError, type TaskRecord } from "./task-registry
 import { WorkspaceDirs } from "./workspace-dirs.ts";
 import { TspGoalTracker } from "./tsp-goal.ts";
 import { TspComposerFactsTracker } from "./tsp-composer-facts.ts";
-import { deriveComposerFacts, type ComposerFacts, type ModeOp } from "../../shared/tsp/composer-facts.ts";
+import {
+  deriveComposerFacts,
+  isModeCommandText,
+  type ComposerFacts,
+  type ModeOp,
+} from "../../shared/tsp/composer-facts.ts";
 import { TspBtw } from "./tsp-btw.ts";
 import { TspDocScans } from "./tsp-doc-scans.ts";
 import { TspCommands, CONFIRM_TIMEOUT_MS, ESC_KEY } from "./tsp-commands.ts";
@@ -117,6 +131,12 @@ const IMAGE_EXTENSIONS: Record<PromptImage["mimeType"], string> = {
 /** Esc 之后等 omp 把排队文字写回它自己的输入框的上限（只在 Esc 时队列里有消息才等）。 */
 const QUEUE_RESTORE_MS = 3_000;
 const STDERR_LINES_IN_ERROR = 8;
+/** omp 的 `app.message.followUp` 默认键（Ctrl+Q）：保护路径的“等这一轮结束再发”用它，避免 `/queue` 丢掉 ephemeral secret。 */
+const FOLLOW_UP_KEY = "\x11";
+/** composer.bar 去掉 mode 时按会话文件回读模式的节流间隔（文档每变一次只读一次文件尾）。 */
+const SESSION_MODE_READ_MS = 500;
+/** 手敲模式命令后隔多久回读会话文件（omp 收到 send 后很快写完 mode_change）。 */
+const MODE_COMMAND_READ_MS = 80;
 
 /** TSP 会话的外部依赖：池和测试各自提供。 */
 export type TspSessionDeps = Pick<
@@ -179,11 +199,15 @@ class StartError extends Error {
   }
 }
 
+class SecretPasteCancelledError extends Error {
+  override name = "SecretPasteCancelledError";
+}
+
 interface DocumentWaiter {
   check(document: TspDocument): unknown;
   resolve(value: unknown): void;
   reject(error: Error): void;
-  timer: NodeJS.Timeout;
+  timer?: NodeJS.Timeout;
 }
 
 /** omp 在标题后面追加 ` · #<PR 号>`（title-generator 的 `ugr`：当前分支有 PR 时）。 */
@@ -245,6 +269,8 @@ export class TspRunner {
   /** 通用回填正在取走 omp 输入框里的文字（取走 → 清空确认之间不重复触发）。 */
   #takingEditor = false;
   #queueSubmit: Promise<void> | null = null;
+  /** 正在等待 omp secret 粘贴确认的发送（取消时渲染进程调 cancelSecretPaste）。 */
+  #pendingSecret: { cancelled: boolean } | null = null;
   /** 上一次发布出去的 TaskState.restartable（#syncRestartable 只在它变了时补发）。 */
   #publishedRestartable = false;
   /** 后台驱动 Agent Hub（插话 / 结束 / 恢复）期间为真：#awaitComposer 等它结束，渲染进程这期间也不画 Hub。 */
@@ -313,6 +339,9 @@ export class TspRunner {
       this.#publish();
     },
     setObservedThinkingLevels: (levels) => this.#composerState.setObservedThinkingLevels(levels),
+    commandMode: () => this.#factsTracker.commandMode,
+    refreshSessionMode: () => this.#refreshSessionMode(),
+    ompVersion: () => this.#session?.ompVersion ?? null,
     goal: this.#goalTracker,
   });
   /** 会话树、回溯、标签、分叉前检查（tsp-session-tree.ts）。 */
@@ -343,6 +372,9 @@ export class TspRunner {
   #stopRequested = false;
   /** 节点和 7501 对"在跑"说法不一（一边已经结束、另一边还在跑）时起的定时器：持续 5 秒就记一行日志，查"回答结束了还显示处理中"（2026-11-10）。 */
   #splitTimer: ReturnType<typeof setTimeout> | undefined = undefined;
+  /** 会话文件模式回读的节流定时器（composer.bar 去掉 mode 时用；见 #scheduleSessionModeRead）。 */
+  #sessionModeTimer: ReturnType<typeof setTimeout> | null = null;
+  #lastSessionModeRead = 0;
   /** omp 报告的会话文件；文件在第一条回复之后才落盘，落盘之前不能存（恢复会失败）。undefined = 还没报过（用任务记录里的），null = omp 清空了它。 */
   #sessionFile: string | null | undefined = undefined;
   #persistingSessionFile = false;
@@ -768,6 +800,7 @@ export class TspRunner {
           onSessionFile: (file) => {
             if (gen !== this.#gen) return;
             this.#sessionFile = file;
+            if (file !== null) this.#scheduleSessionModeRead(0);
             void this.#persistSessionFile();
           },
           onTitle: (title) => {
@@ -788,6 +821,8 @@ export class TspRunner {
       }
       this.#finalSnapshot = null;
       // 开关是会话（进程）级的：新进程从配置默认值开始。
+      this.#clearSessionModeTimer();
+      this.#lastSessionModeRead = 0;
       this.#composerState.resetSession();
       this.#goalTracker.reset();
       this.#factsTracker.reset();
@@ -804,6 +839,7 @@ export class TspRunner {
       this.#syncStatus(session.document);
       this.#composerState.observe(session.document);
       this.#observeFacts(session.document);
+      this.#scheduleSessionModeRead(0);
       const scans = this.#scansFor(session.document);
       this.#btw.sync(scans.btwView, scans.btwNotes);
       this.#notifyWaiters(session.document);
@@ -876,6 +912,7 @@ export class TspRunner {
 
   #onExit(session: TspSession | null, exit: TspSessionExit): void {
     if (session === null || this.#session !== session) return;
+    this.#clearSessionModeTimer();
     const snapshot = session.snapshot();
     this.#finalSnapshot = {
       seq: this.#seqBase + snapshot.seq,
@@ -891,6 +928,7 @@ export class TspRunner {
     this.#loaderText = null;
     clearTimeout(this.#splitTimer);
     this.#splitTimer = undefined;
+    this.#lastSessionModeRead = 0;
     this.#goalTracker.reset();
     this.#factsTracker.reset();
     this.#btw.reset();
@@ -933,6 +971,7 @@ export class TspRunner {
   /** 关掉进程、释放等待者；任务从池里移除时调用。 */
   async dispose(): Promise<void> {
     this.#disposed = true;
+    this.#clearSessionModeTimer();
     await this.close();
     this.#failDocumentWaiters(new Error("task was removed"));
     this.#revival.reset();
@@ -986,7 +1025,8 @@ export class TspRunner {
 
   /**
    * omp 里换了会话目录（OSC 7：启动时、`/move`、`/wt`）：记进任务记录，之后文件面板、评审、git、新开终端、`--resume` 都用它（`cwd` getter）。
-   * 就是默认目录（worktree 根或项目目录）时记 null。worktree 任务的 `worktreePath` 等字段不动：合并、丢弃仍按它们。
+   * 就是默认目录（worktree 根或项目目录）时记 null。worktree 任务的 `worktreePath` 等字段不动：合并、丢弃会先核对它们和实际
+   * cwd / git root / 分支是否仍一致，不一致拒绝，不猜目标也不自动改绑。
    */
   #onCwd(raw: string): void {
     const next = path.resolve(raw);
@@ -1077,11 +1117,12 @@ export class TspRunner {
   // ───── 操作 ─────
 
   /**
-   * 发一句话：等输入框就绪后用 `send` 事件提交（和在输入框里回车同一条路径）；运行中也直接 `send`，omp 自己排队/steer。
-   * 带图片时走 omp 自己的图片附件（shared/tsp/image-paste.ts）：`send` 会丢掉粘贴的图片，所以文字用 `edit` 填进 omp 的输入框、
-   * 括号粘贴图片的临时文件路径、等 omp 挂上图片，再 `action submit`。
+   * 发一句话：普通文本仍走 `send`（和原来一样）；带图片走 omp 自己的图片附件（`edit` 填字 + 括号粘贴图片路径 + `action submit`）。
+   * 文本里命中凭据形状（`mayContainSecret`）时，两条路径都改走 omp 原生的粘贴保护：括号粘贴进 omp 输入框 → omp 自己检测并弹出
+   * secret 确认框 → 等用户命名 / 仅本会话 / 按普通文字，或由 studio 取消 → 再用 `action submit` / follow-up 键提交。
+   * 保护 / 普通文字的决定、RichText secret 原子和提交都留在 omp 里；studio 只负责路由、等待、取消和本地落盘打码。
    */
-  async sendPrompt(input: PromptInput): Promise<void> {
+  async sendPrompt(input: PromptInput): Promise<PromptSendResult> {
     if (this.#queueSubmit !== null) await this.#queueSubmit;
     // 文件附件：id → 路径，文字里的占位符换成 omp 的 `@"路径"` 提及（omp 自己读文件）。
     const body = fillFileSlots(input.text, input.fileIds ? await resolveComposerFiles(input.fileIds) : []);
@@ -1095,7 +1136,9 @@ export class TspRunner {
     const session = this.#session;
     if (!session) throw new Error("the omp process exited");
     const paths = input.images && input.images.length > 0 ? await this.#stageImages(input.images) : [];
-    if (this.#record.title === "") {
+    const busyFollowUp = input.whenBusy === "followUp" && this.#machine.working;
+    const secretCandidate = mayContainSecret(body);
+    if (!secretCandidate && this.#record.title === "") {
       this.#provisionalTitle = titleFromPrompt(body);
       this.#record = await this.#host.persist(this.id, { title: this.#provisionalTitle });
       this.#publish();
@@ -1103,13 +1146,204 @@ export class TspRunner {
     this.#touch(Date.now());
     this.#publish();
     this.#lastActiveAt = Date.now();
+    if (secretCandidate) {
+      // `whenBusy=followUp` 的普通文字用 omp 自己的 follow-up 键（默认 Ctrl+Q）排队：`/queue` 的文字路径会丢掉 ephemeral secret。
+      const followUpKey = busyFollowUp && !/^[/!$]/.test(body);
+      const result = await this.#sendWithSecretProtection(session, target, body, paths, followUpKey);
+      return result;
+    }
     // 运行中的"等这一轮结束再发"：`send` 在运行中是插话（steer），follow-up 要用 omp 的 `/queue`；空闲时就是普通的一轮。
-    const wire = input.whenBusy === "followUp" && this.#machine.working ? followUpText(body) : body;
+    const wire = busyFollowUp ? followUpText(body) : body;
     if (paths.length === 0) {
       session.sendEvent({ ev: "send", sf: target.sf, id: target.id, text: wire });
-      return;
+      if (isModeCommandText(wire)) this.#scheduleSessionModeRead(MODE_COMMAND_READ_MS);
+      return { protected: false };
     }
     await this.#sendWithImages(session, target, wire, paths);
+    if (isModeCommandText(wire)) this.#scheduleSessionModeRead(MODE_COMMAND_READ_MS);
+    return { protected: false };
+  }
+
+  /**
+   * 取消正在等待 secret 确认的发送：设置标记并唤醒等待者；发送路径把仍开着的确认框按“普通文字”收起，清空 omp 输入框、
+   * 不提交，渲染进程按 `secret_cancelled` 恢复草稿和附件。没有等待中的发送返回 false。
+   */
+  cancelSecretPaste(): Promise<boolean> {
+    const pending = this.#pendingSecret;
+    const session = this.#session;
+    if (pending === null || session === null) return Promise.resolve(false);
+    pending.cancelled = true;
+    this.#notifyWaiters(session.document);
+    return Promise.resolve(true);
+  }
+
+  /** 清空 omp 的输入框（不提交）：取消发送 / 失败恢复时用。 */
+  async #clearComposer(session: TspSession): Promise<void> {
+    const editor = composerEditorState(session.document);
+    if (editor === null || editor.text === "") return;
+    session.sendEvent(clearEditorEvent({ sf: editor.sf, id: editor.id, text: editor.text }));
+    await this.#awaitDocument(
+      (document) => ((composerEditorState(document)?.text ?? "") === "" ? true : null),
+      CONFIRM_TIMEOUT_MS,
+      "omp's input box did not clear",
+    );
+  }
+
+  /** 把一段文字括号粘贴进 omp 输入框，等 omp 插入完成；期间 omp 每弹一个 secret 确认框就等它被用户 / 取消处理。 */
+  async #pasteProtectedText(session: TspSession, text: string, pending: { cancelled: boolean }): Promise<void> {
+    if (text === "") return;
+    const before = composerEditorState(session.document)?.text ?? "";
+    session.sendKeys(pasteKeys(text));
+    let escapedFor: string | null = null;
+    for (;;) {
+      const doc = session.document;
+      const prompt = findSecretPastePrompt(doc);
+      if (prompt !== null) {
+        if (pending.cancelled && escapedFor !== prompt.key) {
+          // Esc 在 omp 的确认框里是“按普通文字”：先把框收起（不提交），随后清空输入框并报取消。
+          session.sendKeys(ESC_KEY);
+          escapedFor = prompt.key;
+          await this.#awaitDocument(
+            (next) => {
+              const current = findSecretPastePrompt(next);
+              return current === null || current.key !== prompt.key ? true : null;
+            },
+            null,
+            "omp's secret prompt did not close",
+          );
+        } else {
+          await this.#awaitDocument(
+            (next) => {
+              if (pending.cancelled && escapedFor !== prompt.key) return true;
+              const current = findSecretPastePrompt(next);
+              return current === null || current.key !== prompt.key ? true : null;
+            },
+            null,
+            "omp's secret prompt did not close",
+          );
+        }
+        continue;
+      }
+      const current = composerEditorState(doc);
+      if (current !== null && current.text !== before) {
+        if (pending.cancelled) {
+          await this.#clearComposer(session);
+          throw new SecretPasteCancelledError();
+        }
+        return;
+      }
+      if (pending.cancelled) {
+        // 取消发生在确认框出现之前：等 omp 把框弹出来（再按 Esc 收起）或直接把文字插进来（随后清空）。
+        await this.#awaitDocument(
+          (next) => {
+            if (findSecretPastePrompt(next) !== null) return true;
+            const editor = composerEditorState(next);
+            return editor !== null && editor.text !== before ? true : null;
+          },
+          null,
+          "omp did not finish the paste",
+        );
+        continue;
+      }
+      await this.#awaitDocument(
+        (next) => {
+          if (pending.cancelled) return true;
+          if (findSecretPastePrompt(next) !== null) return true;
+          const editor = composerEditorState(next);
+          return editor !== null && editor.text !== before ? true : null;
+        },
+        null,
+        "omp did not finish the paste",
+      );
+    }
+  }
+
+  /** 粘贴一张图片路径并等 omp 挂上 chip（失败时取最后一条新 toast 的原文）。 */
+  async #pasteImageFile(session: TspSession, file: string): Promise<void> {
+    const imagesBefore = pendingImageCount(session.document);
+    const toastsBefore = statusToastTexts(session.document);
+    let failure: string | undefined;
+    session.sendKeys(imagePasteKeys(file));
+    await this.#awaitDocument(
+      (document) => {
+        // omp 读不了文件时只弹一条状态 toast（"Image not found at …" 等），不会挂上图片。但新 toast 不一定是这次粘贴的：
+        // 刚起的 omp 一秒后才弹 MCP 挂载通知（"xdev: xd://: mounted …"），后台作业结束也弹。所以只以挂上图片为准，
+        // 等不到时再以最后一条新 toast 的原文报错。
+        failure = statusToastTexts(document).findLast((candidate) => !toastsBefore.includes(candidate)) ?? failure;
+        return pendingImageCount(document) > imagesBefore ? true : null;
+      },
+      CONFIRM_TIMEOUT_MS,
+      () => failure ?? "omp did not attach the image",
+    );
+  }
+
+  /**
+   * 文本含凭据候选时的发送：在 omp 输入框里按顺序括号粘贴文字段和图片路径（和带图片路径同一套文本 + 图片顺序），
+   * 每个 secret 确认框都由 omp 原生界面处理（命名 / 仅会话 / 普通文字），最后 action submit 或 follow-up 键提交。
+   */
+  async #sendWithSecretProtection(
+    session: TspSession,
+    target: { sf: string; id: string },
+    body: string,
+    files: readonly string[],
+    followUpKey: boolean,
+  ): Promise<PromptSendResult> {
+    if (this.#pendingSecret !== null) throw new Error("another message is waiting for its secret confirmation");
+    const pending = { cancelled: false };
+    this.#pendingSecret = pending;
+    this.#editorClaims++;
+    try {
+      // 通用回填已经把 omp 自己放进去的文字搬走了；剩下的（还没来得及搬）不能混进这条消息。
+      await this.#takeEditorText(session);
+      const parts = files.length === 0 ? [{ kind: "text" as const, text: body }] : imagePasteParts(body, files.length);
+      for (const part of parts) {
+        if (part.kind === "text") await this.#pasteProtectedText(session, part.text, pending);
+        else await this.#pasteImageFile(session, files[part.index]!);
+      }
+      if (pending.cancelled) {
+        await this.#clearComposer(session);
+        throw new SecretPasteCancelledError();
+      }
+      const protectedNow = editorHasSecretAtoms(session.document);
+      if (this.#record.title === "") {
+        const titleText = protectedNow ? redactSecretCandidates(body) : body;
+        this.#provisionalTitle = titleFromPrompt(titleText);
+        this.#record = await this.#host.persist(this.id, { title: this.#provisionalTitle });
+        this.#publish();
+      }
+      if (followUpKey) {
+        session.sendKeys(FOLLOW_UP_KEY);
+      } else {
+        const editor = composerEditorState(session.document);
+        session.sendEvent({
+          ev: "action",
+          sf: editor?.sf ?? target.sf,
+          id: editor?.id ?? target.id,
+          act: "submit",
+        });
+      }
+      // 提交后 omp 清空输入框（实测同一帧）；清空之前放开的话，通用回填会把刚发出的文字当成 omp 的预填搬回 studio 的输入框。
+      await this.#awaitDocument(
+        (document) => ((composerEditorState(document)?.text ?? "") === "" ? true : null),
+        CONFIRM_TIMEOUT_MS,
+        "omp did not submit the message",
+      );
+      return { protected: protectedNow };
+    } catch (error) {
+      if (error instanceof SecretPasteCancelledError) {
+        throw new Error("secret_cancelled: the protected send was cancelled", { cause: error });
+      }
+      // 粘贴 / 提交失败：把 omp 输入框里剩下的半截内容清掉，免得被通用回填搬回 studio 或混进下一条。
+      try {
+        await this.#clearComposer(session);
+      } catch {
+        // omp 可能已经退出；错误本身照常抛给调用方。
+      }
+      throw error;
+    } finally {
+      this.#pendingSecret = null;
+      this.#releaseEditor();
+    }
   }
 
   /** 文字 + 图片：在 omp 的输入框里按顺序重建草稿再提交。期间 studio 自己往那里填字，通用回填（`#syncEditorText`）先让开。 */
@@ -1134,21 +1368,7 @@ export class TspRunner {
           );
           continue;
         }
-        const imagesBefore = pendingImageCount(session.document);
-        const toastsBefore = statusToastTexts(session.document);
-        let failure: string | undefined;
-        session.sendKeys(imagePasteKeys(files[part.index]!));
-        await this.#awaitDocument(
-          (document) => {
-            // omp 读不了文件时只弹一条状态 toast（"Image not found at …" 等），不会挂上图片。但新 toast 不一定是这次粘贴的：
-            // 刚起的 omp 一秒后才弹 MCP 挂载通知（"xdev: xd://: mounted …"），后台作业结束也弹。所以只以挂上图片为准，
-            // 等不到时再以最后一条新 toast 的原文报错。
-            failure = statusToastTexts(document).findLast((candidate) => !toastsBefore.includes(candidate)) ?? failure;
-            return pendingImageCount(document) > imagesBefore ? true : null;
-          },
-          CONFIRM_TIMEOUT_MS,
-          () => failure ?? "omp did not attach the image",
-        );
+        await this.#pasteImageFile(session, files[part.index]!);
       }
       session.sendEvent({ ev: "action", sf: target.sf, id: target.id, act: "submit" });
       // 提交后 omp 清空输入框（实测同一帧）；清空之前放开的话，通用回填会把刚发出的文字当成 omp 的预填搬回 studio 的输入框。
@@ -1274,7 +1494,7 @@ export class TspRunner {
    */
   #awaitDocument<T>(
     check: (document: TspDocument) => T | null,
-    timeoutMs: number,
+    timeoutMs: number | null,
     timeoutMessage: string | (() => string),
     checkNow = true,
   ): Promise<T> {
@@ -1293,10 +1513,12 @@ export class TspRunner {
       check,
       resolve: resolve as (value: unknown) => void,
       reject,
-      timer: setTimeout(() => {
-        this.#documentWaiters.delete(waiter);
-        reject(new Error(typeof timeoutMessage === "function" ? timeoutMessage() : timeoutMessage));
-      }, timeoutMs),
+      ...(timeoutMs !== null && {
+        timer: setTimeout(() => {
+          this.#documentWaiters.delete(waiter);
+          reject(new Error(typeof timeoutMessage === "function" ? timeoutMessage() : timeoutMessage));
+        }, timeoutMs),
+      }),
     };
     this.#documentWaiters.add(waiter);
     return promise;
@@ -1467,13 +1689,53 @@ export class TspRunner {
       this.#onSessionTitle(state.title.current());
       const fallback = state.fallback.current();
       const pins = state.pins.current();
-      if (fallback !== this.#fallbackModel || pins !== this.#credentialPins) {
+      const modeChanged = this.#session !== null ? this.#factsTracker.observeSessionMode(state.mode.current()) : false;
+      if (fallback !== this.#fallbackModel || pins !== this.#credentialPins || modeChanged) {
         this.#fallbackModel = fallback;
         this.#credentialPins = pins;
         this.#publish();
       }
+      if (modeChanged) {
+        const session = this.#session;
+        if (session) this.#notifyWaiters(session.document);
+      }
     }
     return state;
+  }
+
+  #clearSessionModeTimer(): void {
+    if (this.#sessionModeTimer !== null) {
+      clearTimeout(this.#sessionModeTimer);
+      this.#sessionModeTimer = null;
+    }
+  }
+
+  /**
+   * 安排一次会话文件模式回读：没有给 delay 时按 SESSION_MODE_READ_MS 节流（文档持续变化时不反复开文件）；
+   * 给了 delay（任务启动、手敲模式命令）就立刻排一次。已有定时器在显式 delay 时替换。
+   */
+  #scheduleSessionModeRead(delayMs?: number): void {
+    if (this.#disposed) return;
+    if (delayMs === undefined && this.#sessionModeTimer !== null) return;
+    if (delayMs !== undefined) this.#clearSessionModeTimer();
+    const wait = delayMs ?? Math.max(0, SESSION_MODE_READ_MS - (Date.now() - this.#lastSessionModeRead));
+    this.#sessionModeTimer = setTimeout(() => {
+      this.#sessionModeTimer = null;
+      void this.#refreshSessionMode();
+    }, wait);
+  }
+
+  async #refreshSessionMode(): Promise<void> {
+    if (this.#disposed || this.#session === null) return;
+    this.#lastSessionModeRead = Date.now();
+    try {
+      await this.#readSessionFile();
+    } catch (error) {
+      log.warn("reading the session file for the current mode failed", {
+        taskId: this.id,
+        message: String(error),
+      });
+    }
   }
 
   readContext(): Promise<ContextReport | null> {
@@ -1542,17 +1804,26 @@ export class TspRunner {
     return this.#commands.handoff();
   }
 
+  /** `/handoff --local`：不经模型的本地交接 brief，返回 omp 的通知原文（TspCommands.handoffLocal）。 */
+  handoffLocal(): Promise<string> {
+    return this.#commands.handoffLocal();
+  }
+
   runTodoCommand(text: string): Promise<string> {
     return this.#commands.runTodoCommand(text);
   }
 
-  // ───── 模式（/plan /vibe /loop）和输入框卡片上的事实 ─────
+  // ───── 模式（/plan /vibe /precise /loop）和输入框卡片上的事实 ─────
 
-  /** 文档变了：模式、扩展状态、目标都跟着 omp 输入框卡片上的事实行走（shared/tsp/composer-facts.ts）；变了才发布。 */
+  /**
+   * 文档变了：模式、扩展状态、目标都跟着 omp 输入框卡片上的事实行走（shared/tsp/composer-facts.ts）；变了才发布。
+   * 卡片里没有 mode 片段时（composer.bar 去掉了 mode，或者刚退出模式）也按节流读会话文件最后一条 mode_change 补齐。
+   */
   #observeFacts(document: TspDocument): void {
     const facts: ComposerFacts = deriveComposerFacts(document);
     this.#goalTracker.observe(facts);
     if (this.#factsTracker.observe(facts)) this.#publish();
+    if (facts.composer && facts.mode === null) this.#scheduleSessionModeRead();
   }
 
   runModeCommand(op: ModeOp, text: string): Promise<string> {
@@ -1561,6 +1832,10 @@ export class TspRunner {
 
   goal(op: GoalOp, objective?: string): Promise<TaskState["goal"]> {
     return this.#commands.goal(op, objective);
+  }
+
+  setGoalBudget(budget: number | null): Promise<TaskState["goal"]> {
+    return this.#commands.setGoalBudget(budget);
   }
 
   get workspaceDirs(): readonly string[] {

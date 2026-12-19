@@ -1,7 +1,13 @@
 // 目标模式的纯函数：/goal 参数、按钮、用量文字。
 import { describe, expect, it } from "vitest";
 import type { TaskGoal } from "../src/shared/ipc.ts";
-import { goalButtons, goalElapsed, goalUsage, parseGoalArgs } from "../src/renderer/src/features/goal/goal-model.ts";
+import {
+  goalButtons,
+  goalCanAdjustBudget,
+  goalElapsed,
+  goalUsage,
+  parseGoalArgs,
+} from "../src/renderer/src/features/goal/goal-model.ts";
 
 const goal = (extra: Partial<TaskGoal> = {}): TaskGoal => ({
   id: "g",
@@ -23,6 +29,14 @@ describe("parseGoalArgs", () => {
     expect(parseGoalArgs("pause the deploy")).toEqual({ kind: "create", objective: "pause the deploy" });
     expect(parseGoalArgs("把测试跑绿")).toEqual({ kind: "create", objective: "把测试跑绿" });
   });
+
+  it("budget 子命令：带值调整、单独查看、off 清除；budgetary 之类的词仍算新目标", () => {
+    expect(parseGoalArgs("budget 5000")).toEqual({ kind: "budget", raw: "5000" });
+    expect(parseGoalArgs("BUDGET off")).toEqual({ kind: "budget", raw: "off" });
+    expect(parseGoalArgs("budget")).toEqual({ kind: "budget", raw: "" });
+    expect(parseGoalArgs("budget  12abc ")).toEqual({ kind: "budget", raw: "12abc" });
+    expect(parseGoalArgs("budgetary work")).toEqual({ kind: "create", objective: "budgetary work" });
+  });
 });
 
 describe("goalButtons", () => {
@@ -31,6 +45,15 @@ describe("goalButtons", () => {
     expect(goalButtons(goal())).toEqual(["pause", "drop"]);
     expect(goalButtons(goal({ status: "paused" }))).toEqual(["resume", "drop"]);
     expect(goalButtons(goal({ status: "budget-limited" }))).toEqual(["drop"]);
+  });
+});
+
+describe("goalCanAdjustBudget", () => {
+  it("进行中和预算耗尽可以调整预算；暂停和没有目标不行（omp 的 /goal budget 只接受进行中的目标）", () => {
+    expect(goalCanAdjustBudget(null)).toBe(false);
+    expect(goalCanAdjustBudget(goal())).toBe(true);
+    expect(goalCanAdjustBudget(goal({ status: "budget-limited" }))).toBe(true);
+    expect(goalCanAdjustBudget(goal({ status: "paused" }))).toBe(false);
   });
 });
 

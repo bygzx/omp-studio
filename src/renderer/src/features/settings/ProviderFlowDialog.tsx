@@ -2,13 +2,21 @@
 // OAuth 登录的过程事件由主进程经 onLogin 推来；行为和 IPC 同改版前，只是展示从"提供商行里展开的卡"改成对话框。
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { LoginEvent } from "../../../../shared/ipc.ts";
-import type { LoginProvider, LogoutAccount } from "../../../../shared/omp-wire/rpc-wire.generated.ts";
+import type { LoginProvider, LogoutAccount, LogoutResult } from "../../../../shared/omp-wire/rpc-wire.generated.ts";
 import type { ProviderKeyEnv } from "../../../../shared/provider-keys.ts";
 import { useT } from "../../i18n/use-t.ts";
 import { Button } from "../../ui/controls.tsx";
 import { Dialog } from "../../ui/Dialog.tsx";
-import { describeError } from "../../ui/errors.ts";
-import { AccountsBody, FailedBody, KeyBody, LoginBody, type Flow } from "./ProviderPanels.tsx";
+import { describeError, explainError } from "../../ui/errors.ts";
+import {
+  AccountsBody,
+  FailedBody,
+  KeyBody,
+  LoginBody,
+  LogoutResultBody,
+  logoutWarnings,
+  type Flow,
+} from "./ProviderPanels.tsx";
 import { TerminalLoginBody } from "./TerminalLoginBody.tsx";
 import { useAsyncAction } from "./use-async-action.ts";
 import "./providers.css";
@@ -140,11 +148,30 @@ export function ProviderFlowDialog({
   const inputId = flow.kind === "login" ? flow.input?.inputId : undefined;
   useEffect(() => setCode(""), [inputId]);
 
-  const signOut = (credentialId: number) =>
-    run(async () => {
-      await window.studio.logout(provider.id, credentialId);
-      finish();
+  const signOut = (credentialId: number) => {
+    const account = accounts.find((item) => item.credentialId === credentialId);
+    return run(async () => {
+      let result: LogoutResult;
+      try {
+        result = await window.studio.logout(provider.id, credentialId);
+      } catch (error) {
+        setFlow({ kind: "failed", message: t("login.logout.failed", { message: explainError(t, error) }) });
+        return;
+      }
+      const warnings = logoutWarnings(result);
+      if (warnings === null) {
+        finish();
+        return;
+      }
+      onChanged();
+      setFlow({
+        kind: "logout-result",
+        providerName: provider.name,
+        ...warnings,
+        ...(account?.connection !== undefined && { connection: account.connection }),
+      });
     });
+  };
 
   const saveKey = () =>
     run(async () => {
@@ -239,9 +266,16 @@ export function ProviderFlowDialog({
         </Button>
       </>
     );
+  } else if (flow.kind === "logout-result") {
+    body = <LogoutResultBody {...flow} />;
+    footer = (
+      <Button onClick={close} testId="provider-logout-result-close">
+        {t("common.close")}
+      </Button>
+    );
   } else if (flow.kind === "failed") {
     // rpc 登录被 omp 拒绝、要求多步交互的 provider（omp 升级后新增、loginKind 表里还没有的）：改在应用内的终端登录里走。
-    const terminalOnly = !ranTerminal.current && /secret|terminal/i.test(flow.message);
+    const terminalOnly = action === "login" && !ranTerminal.current && /secret|terminal/i.test(flow.message);
     const retry = () =>
       ranTerminal.current
         ? void startTerminalLogin()

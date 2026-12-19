@@ -54,4 +54,9 @@ export const login = {
   "badge.key": "Key set",
   "badge.configured": "Configured",
   "badge.env": "Env var",
+  "logout.localRemoved": "Removed the credential stored on this device.",
+  "logout.providerFailed": "Couldn't disconnect the account at the provider: {message}",
+  "logout.manageHint": "Finish disconnecting on the provider's page:",
+  "logout.remainingSource": "{provider} can still authenticate via {source}; the account isn't fully cleared.",
+  "logout.failed": "Couldn't sign out: {message}",
 } satisfies Record<keyof typeof zhCN, MessageEntry>;

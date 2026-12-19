@@ -8,9 +8,11 @@ import type {
   ContextUsage,
   LoginProvider,
   LogoutAccount,
+  LogoutResult,
   NotifyType,
   PromptError,
   PromptStatus,
+  SessionAiu,
   SessionCredits,
   SlowModeScope,
   ConfiguredThinkingLevel,
@@ -311,6 +313,12 @@ export interface ModelOption {
   maxTokens: number | null;
   /** 模型支持的思考强度（ModelInfo.thinking.efforts，不含 off）；omp 没给这个模型的思考配置时为 null。 */
   thinkingEfforts: Effort[] | null;
+  /**
+   * 模型声明的默认思考档位（ModelInfo.thinking.defaultLevel）；omp 没给默认档位时为 null。
+   * persistent 不被模型支持时，omp 只回退到这一档（仍须在 thinkingEfforts 里），否则没有档位。
+   * 旧启动缓存里没有这个字段，读取时按 null 算。
+   */
+  thinkingDefaultLevel?: Effort | null;
   /** 价格，美元 / 百万 token（ModelInfo.cost）；本地模型和未知价格是全 0。 */
   cost: { input: number; output: number; cacheRead: number; cacheWrite: number };
   /**
@@ -344,6 +352,13 @@ interface SessionUsage {
   requests?: number;
   /** 整个会话（当前分支，含压缩前）的 token 合计：输入框下方状态行显示它；`tokens` 的范围同 omp（最近一次压缩之后）。 */
   wholeTokens?: number;
+  /**
+   * 会话自己记录的调用上报的 AI credits（omp 的 nano-AIU，1e9 = 1 AI credit）。
+   * 没有任何调用上报或缺失 billing frame 时没有这个字段，不显示 0；unknownCalls > 0 时是下限。
+   */
+  aiu?: SessionAiu;
+  /** 没有 token 计数的调用数；>0 时 token 和美元都是下限（omp 的 tokensMissingCalls）。 */
+  tokensMissingCalls?: number;
   /** 订阅计费的会话才有。 */
   credits?: SessionCredits;
 }
@@ -361,16 +376,26 @@ export interface ModelUsage {
   cost: number;
   /** assistant 消息数（= 模型请求数）。 */
   requests: number;
+  /** 这个模型的调用上报的 AI credits（nano-AIU）；没有上报或缺失记录时没有这个字段。 */
+  aiu?: SessionAiu;
+  /** 这个模型没有 token 计数的调用数；没有时为省略。 */
+  tokensMissingCalls?: number;
 }
 
 /**
  * 本会话按模型的用量。models 的范围和 get_session_stats 一致：当前分支、最近一次压缩保留下来的部分起；
  * 压缩过时 whole 是当前分支全部（含压缩前）的合计，没压缩过为 null。
+ * 只算本会话自己的 assistant 消息和 model_usage 记录；`task` 工具结果里重复记录的子代理用量不算（子代理自己的会话文件才有）。
  */
 export interface SessionModelUsage {
   models: ModelUsage[];
   compactions: number;
-  whole: { total: number; cost: number } | null;
+  /** 当前窗口内自己调用的 AI credits（nano-AIU）；没有上报或缺失记录时没有这个字段。 */
+  aiu?: SessionAiu;
+  /** 当前窗口内没有 token 计数的调用数；没有时为省略。 */
+  tokensMissingCalls?: number;
+  /** 压缩过时是当前分支全部（含压缩前）的合计；没有 AIU / 缺失计量时对应字段省略。 */
+  whole: { total: number; cost: number; aiu?: SessionAiu; tokensMissingCalls?: number } | null;
 }
 
 /**
@@ -439,8 +464,9 @@ export interface TaskState {
   /** 输入框卡片上上下文 meter 里 omp 给的自动压缩信息（shared/tsp/context-compaction.ts）；自动压缩关着或 omp 还没给出为 null。 */
   contextCompaction: ContextCompaction | null;
   /**
-   * omp 的状态行"模式"片段（Plan / Plan (paused) / Prewalk / Vibe / Loop，不含目标：目标是 `goal`）；没有模式为 null。
-   * 输入框卡片被弹窗换掉时沿用上一次的值（shared/tsp/composer-facts.ts）。
+   * omp 的状态行"模式"片段（Plan / Plan (paused) / Prewalk / Vibe / Precise / Loop，不含目标：目标是 `goal`）；没有模式为 null。
+   * 输入框卡片被弹窗换掉时沿用上一次的值（shared/tsp/composer-facts.ts）；`composer.bar` 隐藏 mode 时由会话文件
+   * `mode_change` 补齐（plan / vibe / precise）。
    */
   composerMode: TaskMode | null;
   /** 扩展 `ctx.ui.setStatus` 写的状态文字，按 omp 给的顺序；输入框卡片被换掉时沿用上一次的值。 */
@@ -479,6 +505,7 @@ export type TaskMode =
   | { kind: "plan"; paused: boolean }
   | { kind: "prewalk" }
   | { kind: "vibe" }
+  | { kind: "precise" }
   | {
       kind: "loop";
       /** running = 在跑；waiting = 等下一条消息开始重复；paused = 被 Esc 暂停。 */
@@ -514,11 +541,42 @@ export interface PromptImage {
   data: string;
 }
 
+/** 恢复草稿时主进程核对过的外部文件状态；新拖入 / 粘贴的文件没有这个字段（视为 ok）。 */
+export type DraftFileStatus = "ok" | "missing" | "changed" | "unavailable";
+
 /** 输入框里的文件附件：路径只留在主进程（composer-files.ts），渲染进程只拿到这个不透明的 id 和显示用的名字 / 大小。 */
 export interface ComposerFile {
   id: string;
   name: string;
   size: number;
+  /** 草稿恢复时主进程核对出来的外部文件状态；发送仍以主进程现场校验为准。 */
+  status?: DraftFileStatus;
+}
+
+/** 草稿里持久化的图片：缩放后的 WebP base64 和像素尺寸（占位符 `[Image #N, WxH]` 用）。 */
+export interface DraftImageData extends PromptImage {
+  width?: number;
+  height?: number;
+}
+
+/** 主进程持久化的一份草稿（渲染进程能拿到的字段；文件路径留在主进程，不在这里）。 */
+export interface PersistedDraft {
+  text: string;
+  images: DraftImageData[];
+  files: ComposerFile[];
+  /** 大段粘贴原文，键是占位符里的编号（JSON 里是字符串）。 */
+  pastes: Record<string, string>;
+  pasteCounter: number;
+}
+
+/** saveDraftAttachments 的载荷：草稿里的附件部分（文字由 saveDraft 单独落盘）。 */
+export type DraftAttachmentsInput = Omit<PersistedDraft, "text">;
+
+/** 落盘时被裁掉的附件类别：文字仍保存，界面据此提示。 */
+export type DraftSaveWarning = "images" | "pastes" | "files";
+
+export interface DraftSaveResult {
+  warnings: DraftSaveWarning[];
 }
 
 export interface PromptInput {
@@ -528,6 +586,11 @@ export interface PromptInput {
   fileIds?: string[];
   /** omp 正在跑时这条消息怎么投递；空闲时忽略，直接开新一轮。 */
   whenBusy: "steer" | "followUp";
+}
+
+/** `sendPrompt` 的结果：`protected` = 消息经 omp 的 secret 粘贴确认并选择了保护（命名或仅本会话）。 */
+export interface PromptSendResult {
+  protected: boolean;
 }
 
 /** 放回输入框的一条消息：`text` 里用 `[Image #k]` 标出 `images[k-1]` 的位置。 */
@@ -1226,7 +1289,12 @@ export interface StudioInvokeApi {
   /** 对话区按等宽字符算出的列数变了（omp 用它决定 ansi / rows 的宽度）。 */
   resizeTsp(taskId: TaskId, cols: number): Promise<void>;
   /** 应答到达（消息被 omp 接收）即 resolve，不等这一轮跑完。 */
-  sendPrompt(taskId: TaskId, input: PromptInput): Promise<void>;
+  sendPrompt(taskId: TaskId, input: PromptInput): Promise<PromptSendResult>;
+  /**
+   * 取消正在等待 omp secret 粘贴确认的发送（清空 omp 输入框、不提交）；没有等待中的确认时返回 false。
+   * 草稿由渲染进程按 `secret_cancelled` 错误恢复。
+   */
+  cancelSecretPaste(taskId: TaskId): Promise<boolean>;
   /** 中断当前轮并处理 omp 已有队列；不取回、不重新发送消息。 */
   submitQueuedMessages(taskId: TaskId): Promise<void>;
   /** 停止：撤回排队消息并中止当前一轮。 */
@@ -1305,13 +1373,20 @@ export interface StudioInvokeApi {
   shareTask(taskId: TaskId, gist: boolean): Promise<ShareResult>;
   /** 任务当前可用的斜杠命令（get_available_commands）；`null` = 草稿页（还没有任务），用服务进程的列表。没有可用的 omp 进程时返回空数组。 */
   listSlashCommands(taskId: TaskId | null): Promise<AvailableSlashCommand[]>;
-  /** 输入框草稿（文字）：key 是任务 id 或 `new:<projectId>`。主进程持久化，重启不丢。 */
+  /** 输入框草稿（文字）：key 是任务 id 或 `new:<projectId>`。主进程持久化，重启不丢；保留给只需要文字的旧调用方。 */
   getDrafts(): Promise<Record<string, string>>;
+  /** 只更新草稿文字（保留已有附件），空文字会删掉整条草稿及其持久化附件。 */
   saveDraft(key: string, text: string): Promise<void>;
+  /** 读出全部结构化草稿：文字、图片、文件（含主进程核对的状态）、大段粘贴和编号。 */
+  getDraftStates(): Promise<Record<string, PersistedDraft>>;
+  /** 只更新草稿的附件部分（保留已有文字）；超限的附件会被裁掉并在 warnings 里报告，文字不受影响。 */
+  saveDraftAttachments(key: string, attachments: DraftAttachmentsInput): Promise<DraftSaveResult>;
   /** 这个项目发过的消息（studio 自己存在 userData/input-history.json，从旧到新，最多 200 条）：输入框 ↑ 翻看和 Ctrl+R 搜索用。 */
   getInputHistory(projectId: ProjectId): Promise<string[]>;
   /** 记一条发出去的消息（只存文字；空的、太长的、和上一条相同的不记）。 */
   recordInputHistory(projectId: ProjectId, text: string): Promise<void>;
+  /** 把最近一条等于 `from` 的历史换成 `to`（secret 确认成普通文字时用）；找不到不动。 */
+  replaceInputHistory(projectId: ProjectId, from: string, to: string): Promise<void>;
   /** 压缩上下文：发 `/compact`，等 omp 画出压缩分隔；失败（会话太小等）以 omp 的原文 reject。任务没有进程时先拉起。 */
   compactTask(taskId: TaskId): Promise<void>;
   /** 重开会话：结束这个任务的 omp 进程，再用 `--resume` 恢复同一个会话文件（等于终端里退出再进）。`restartable` 为 false 时 reject。 */
@@ -1343,6 +1418,11 @@ export interface StudioInvokeApi {
    * `get` 只读。返回操作后的目标（没有目标为 null）。omp 拒绝时（已有目标、计划模式、没有可恢复的目标…）reject，原文透传。
    */
   taskGoal(taskId: TaskId, op: GoalOp, objective?: string): Promise<TaskGoal | null>;
+  /**
+   * 调整当前目标的 token 预算（omp 的 `/goal budget <n|off>`）：正整数，null = 清除预算。
+   * omp 拒绝时（没有进行中的目标、已暂停、目标模式关闭、已完成…）reject，原文透传；返回调整后从 omp 回读的目标。
+   */
+  setTaskGoalBudget(taskId: TaskId, budget: number | null): Promise<TaskGoal | null>;
   /**
    * 用系统默认应用打开任务工作目录里的文件。relPath 相对根目录，或为根内的绝对路径，主进程校验落在根之内；`root` 缺省 / 0 = 任务 cwd，
    * 1…n = 第 n 个额外工作区目录（`TaskState.workspaceDirs`，主进程按自己记的列表取，渲染进程不传绝对路径）。
@@ -1381,7 +1461,11 @@ export interface StudioInvokeApi {
    * relDir 越界（绝对路径、`..`、符号链接指到根外）reject；目录不存在返回空列表；符号链接指到根外的条目不列出。
    */
   listDirectory(target: ProjectFilesTarget, relDir: string): Promise<DirListing>;
-  /** `@` 文件引用补全：目录由主进程按任务（或新任务草稿的项目）查出，只返回相对路径，最多 20 条；query 含绝对路径或 `..` 时 reject。 */
+  /**
+   * `@` 文件引用补全：目录由主进程按任务（或新任务草稿的项目）查出，只返回相对路径，最多 20 条；
+   * 目录候选以结尾 `/` 表示，带空格的路径由渲染进程插入成 `@"…"`；裸查询和以 `/` 结尾的查询列那一层（目录在前），
+   * 其余匹配文件和目录；query 含绝对路径或 `..` 时 reject。
+   */
   listProjectFiles(target: ProjectFilesTarget, query: string): Promise<string[]>;
 
   // 会话树与分叉（docs/architecture/session-tree.md）
@@ -1456,7 +1540,8 @@ export interface StudioInvokeApi {
   /** 取消正在进行的 MCP 登录（关进程，startMcpReauth 以 cancelled 结束）；没有时什么都不做。 */
   cancelMcpReauth(): Promise<void>;
   listAccounts(providerId: string): Promise<LogoutAccount[]>;
-  logout(providerId: string, credentialId: number): Promise<void>;
+  /** 删除本机凭据；`remainingSource` 是仍能取到凭据的来源，`signOutError` 是 provider 侧撤销失败的原因（本机凭据已删）。 */
+  logout(providerId: string, credentialId: number): Promise<LogoutResult>;
   /**
    * 设置某个 provider 的 API key：主进程经 `omp auth import` 存进 omp 自己的凭据库（和终端版共用），替换这个 provider 已有的 key，
    * OAuth 凭据不动。之后它是一条 `type: "api_key"` 的账号（listAccounts），清除走 logout。
@@ -1788,6 +1873,16 @@ export const limits = {
   figureSignatureMaxChars: 500_000,
   promptMaxImages: 8,
   promptMaxFiles: 20,
+  /** 草稿持久化：文字沿用原来的 200k 上限；附件超限时不丢文字，裁掉超限附件并回报警告。 */
+  draftMaxChars: 200_000,
+  draftMaxImages: 8,
+  /** 单张图片 base64 字符数上限（约 1.5 MB）和整份草稿图片总字符数上限。 */
+  draftMaxImageChars: 2_000_000,
+  draftMaxTotalImageChars: 8_000_000,
+  draftMaxFiles: 20,
+  draftMaxPastes: 50,
+  /** 一份草稿里大段粘贴原文的总字符数上限。 */
+  draftMaxPasteChars: 500_000,
   apiKeyMaxChars: 4096,
   /** 一次 writeTerminal 的最大字符数（粘贴大段文本时界面分块发）。 */
   terminalInputMaxChars: 65_536,
@@ -1864,6 +1959,7 @@ export const invokeNames = {
   sendTspKeys: true,
   resizeTsp: true,
   sendPrompt: true,
+  cancelSecretPaste: true,
   submitQueuedMessages: true,
   stopTask: true,
   renameTask: true,
@@ -1891,8 +1987,11 @@ export const invokeNames = {
   listSlashCommands: true,
   getDrafts: true,
   saveDraft: true,
+  getDraftStates: true,
+  saveDraftAttachments: true,
   getInputHistory: true,
   recordInputHistory: true,
+  replaceInputHistory: true,
   compactTask: true,
   restartTask: true,
   closeTask: true,
@@ -1901,6 +2000,7 @@ export const invokeNames = {
   exportTaskHtml: true,
   revealTaskExport: true,
   taskGoal: true,
+  setTaskGoalBudget: true,
   openTaskFile: true,
   revealTaskFile: true,
   addWorkspaceDir: true,

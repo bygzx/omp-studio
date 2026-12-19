@@ -286,9 +286,9 @@ export const gitHandlers: HandlerGroup<
 
   mergeTaskWorktree: async (taskId) => {
     const pool = await getTaskPool();
-    const { projectPath, worktree } = pool.taskGitContext(parseTaskId(taskId));
+    const { projectPath, cwd, worktree } = pool.taskGitContext(parseTaskId(taskId));
     if (!worktree) throw new Error("the task has no worktree");
-    const result = await mergeWorktree(projectPath, worktree.path, worktree.branch, worktree.base);
+    const result = await mergeWorktree(projectPath, worktree.path, worktree.branch, worktree.base, cwd);
     log.info("worktree merge", { result: result.kind });
     return result;
   },

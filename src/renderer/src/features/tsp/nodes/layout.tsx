@@ -1,5 +1,5 @@
 // 布局类节点：col、row、card、section、rule、spacer（规范 Layout）。
-import { useMemo, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from "react";
 import { ASK_BUTTON_ROLE, isAskGateRole } from "../../../../../shared/tsp/ask-gate.ts";
 import type { TspSpace, TspText } from "../../../../../shared/tsp/tsp.generated.ts";
 import { ChevronDown } from "../../../icons.tsx";
@@ -27,14 +27,16 @@ import {
   useBareTurnIndex,
   useIsLatestRecap,
   useTspNoVisibleChild,
+  useTspNode,
   useTspTurnCount,
   useUsageTurnIndex,
 } from "../tsp-store.ts";
 import { runOutputSpan } from "../../../../../shared/tsp/run-output.ts";
-import { answerText } from "../../../../../shared/tsp/last-answer.ts";
+import { answerActionsVisible, answerText } from "../../../../../shared/tsp/last-answer.ts";
 import { useSessionExtras } from "../session-extras-store.ts";
 import { useTaskValue } from "../../../store/index.ts";
-import { formatTurnFooter, matchesTurnTitle, withTurnDetails } from "../turn-footer.ts";
+import { ensureOmpConfigLoaded, useOmpConfigValue } from "../../settings/config-store.ts";
+import { formatTurnFooter, matchesTurnTitle, resolveUsageItems, withTurnDetails } from "../turn-footer.ts";
 import { copyAnswerPlainText, showAnswerCopyMenu, TURN_COPY_ROLE } from "../actions.ts";
 import { editUserCard, forkAfterAnswer, forkFromUserCard } from "../../conversation/fork-actions.ts";
 import { reportErrorNow } from "../../../ui/errors.ts";
@@ -172,6 +174,7 @@ function RestoredTurnCopy(props: NodeProps) {
 /**
  * omp 的助手消息容器。恢复会话时 omp 不重发每轮末尾的用量行（实测 18.12.4），这里在一轮的最后一个助手消息后面
  * 补一行（数据来自会话文件，见 main/tsp/session-extras.ts）；实时的轮 omp 自己带这一行，不补；还在跑的那一轮也不补（useBareTurnIndex）。
+ * 补的行和实时 omp 一样遵守 display.usage.enabled / display.usage.items：关掉时不补，只显示选中的 turn.* 项；没有用量数据或没选中任何有数据的项也不补。
  * 补的行和 omp 画的一样以复制回答开头（点击复制这条回答的 markdown，右键可复制纯文本），后面跟着 studio 的 AnswerActions。
  */
 function AssistantCol(props: NodeProps) {
@@ -181,16 +184,28 @@ function AssistantCol(props: NodeProps) {
   const running = useTaskValue(taskId, (task) => task?.status === "running" || task?.status === "needs_you");
   const index = useBareTurnIndex(taskId, sf, props.node.id, turnCount, running);
   const footer = useSessionExtras(taskId, (extras) => (index >= 0 ? (extras.turns[index] ?? null) : null));
-  const text = useMemo(() => (footer === null ? null : formatTurnFooter(footer)), [footer]);
+  // 和 omp 实时行同一份 display.usage 设置（config-store 的全局快照；还没读到时按 omp 默认显示完整脚注）。
+  useEffect(ensureOmpConfigLoaded, []);
+  const usageEnabled = useOmpConfigValue("display.usage.enabled");
+  const usageItems = useOmpConfigValue("display.usage.items");
+  const items = useMemo(() => resolveUsageItems(usageEnabled, usageItems), [usageEnabled, usageItems]);
+  const text = useMemo(() => (footer === null ? null : formatTurnFooter(footer, items)), [footer, items]);
   // 补的用量行是 children 之外的元素，有它就不算空。
   const blank = useBlank(props, text !== null);
+  const surface = peekTspDocument(taskId)?.surfaces.get(sf);
+  const interrupted = props.node.p["interrupted"] === true;
+  // 被中断的回复只有带正文时才有复制 / 分叉（omp 的 answered 门槛）；完整回复照旧。
+  const actions = answerActionsVisible(props.node, surface, props.node.id);
   return (
-    <div {...nodeDomProps(props, "tsp-col", { className: stackClasses(props.node.p), blank })}>
+    <div
+      {...nodeDomProps(props, "tsp-col", { className: stackClasses(props.node.p), blank })}
+      data-interrupted={interrupted ? "" : undefined}
+    >
       <TspChildren {...props} />
       {text !== null && (
         <div className="tsp-row" data-role="omp.turn.usage" data-restored="" title={text.title}>
-          <RestoredTurnCopy {...props} />
-          <AnswerActions ctx={props.ctx} anchorId={props.node.id} />
+          {actions && <RestoredTurnCopy {...props} />}
+          {actions && <AnswerActions ctx={props.ctx} anchorId={props.node.id} />}
           <div className="tsp-text">{text.text}</div>
         </div>
       )}
@@ -242,7 +257,12 @@ function UsageRow(props: NodeProps) {
   const dom = nodeDomProps(props, "tsp-row", { className: stackClasses(props.node.p), blank });
   const children = props.node.c.map((id) => peekTspNode(taskId, sf, id));
   const copyAt = children.findIndex((child) => child?.p.role === TURN_COPY_ROLE);
-  const studio = <AnswerActions ctx={props.ctx} anchorId={props.node.id} />;
+  // 用量行所在的助手容器：被中断且没有正文时 omp 不给复制 / 分叉（answered 门槛），studio 也不画。
+  const containerId = props.node.parent ?? "";
+  const container = useTspNode(taskId, sf, containerId);
+  const surface = peekTspDocument(taskId)?.surfaces.get(sf);
+  const actions = answerActionsVisible(container ?? undefined, surface, containerId);
+  const studio = actions ? <AnswerActions ctx={props.ctx} anchorId={props.node.id} /> : null;
   const cut = copyAt < 0 ? props.node.c.length : copyAt + 1;
   return (
     <div {...dom} title={dom.title === undefined ? undefined : withTurnDetails(dom.title, turn)}>

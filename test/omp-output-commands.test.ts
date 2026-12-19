@@ -3,8 +3,10 @@ import { describe, expect, it } from "vitest";
 import {
   builtinCommandText,
   commandName,
+  isPluginReloadSuccess,
   parseBuiltinCommand,
   parseTaskCommand,
+  pluginReloadMode,
   taskCommandText,
   type TaskCommand,
 } from "../src/shared/omp-output/index.ts";
@@ -21,11 +23,13 @@ describe("taskCommandText", () => {
     [{ kind: "compact" }, "/compact"],
     [{ kind: "jobsKill", id: "bg_1" }, "/jobs kill bg_1"],
     [{ kind: "jobsKill", id: "all" }, "/jobs kill all"],
-    [{ kind: "reloadPlugins" }, "/reload-plugins"],
+    [{ kind: "reloadPlugins", mode: "legacy" }, "/reload-plugins"],
+    [{ kind: "reloadPlugins", mode: "keep" }, "/reload keep"],
     [{ kind: "dirs" }, "/dirs"],
     [{ kind: "addDir", path: "C:\\work\\my dir" }, "/add-dir C:\\work\\my dir"],
     [{ kind: "removeDir", path: "/tmp/x" }, "/remove-dir /tmp/x"],
     [{ kind: "modelPreset", op: "list" }, "/modelpreset list"],
+    [{ kind: "modelPreset", op: "clear" }, "/modelpreset clear"],
     [{ kind: "modelPreset", op: "save", name: "fast-1" }, "/modelpreset save fast-1"],
     [{ kind: "modelPreset", op: "switch", name: "my preset" }, "/modelpreset switch my preset"],
     [{ kind: "browserMode", mode: "headless" }, "/browser headless"],
@@ -46,6 +50,8 @@ describe("taskCommandText", () => {
     expect(() => parseTaskCommand({ kind: "modelPreset", op: "save", name: "a b" })).toThrow();
     expect(() => parseTaskCommand({ kind: "modelPreset", op: "switch", name: "a  b" })).toThrow();
     expect(() => parseTaskCommand({ kind: "modelPreset", op: "delete", name: " a" })).toThrow();
+    expect(() => parseTaskCommand({ kind: "reloadPlugins" })).toThrow();
+    expect(() => parseTaskCommand({ kind: "reloadPlugins", mode: "bogus" })).toThrow();
     expect(() => parseTaskCommand(null)).toThrow();
     expect(() => taskCommandText({ kind: "addDir", path: "/a\r/b" })).toThrow();
   });
@@ -76,5 +82,36 @@ describe("commandName", () => {
     expect(commandName("/mcp list")).toBe("mcp");
     expect(commandName("/tools")).toBe("tools");
     expect(() => commandName("tools")).toThrow();
+  });
+});
+
+describe("插件重载的版本分支", () => {
+  it("19.7 用 /reload-plugins，19.8 起用 /reload keep；预发布按核心版本算", () => {
+    expect(pluginReloadMode("19.7.0")).toBe("legacy");
+    expect(pluginReloadMode("19.7.9")).toBe("legacy");
+    expect(pluginReloadMode("19.8.0")).toBe("keep");
+    expect(pluginReloadMode("19.8.0-canary.1")).toBe("keep");
+    expect(pluginReloadMode("19.10.0")).toBe("keep");
+    expect(pluginReloadMode("20.0.0")).toBe("keep");
+  });
+
+  it("版本未知/不可解析时不猜命令", () => {
+    for (const version of [null, undefined, "", "dev", "19.8", "19.8.x"])
+      expect(pluginReloadMode(version), String(version)).toBeNull();
+  });
+
+  it("只有 omp 的 Reloaded 状态 toast 算成功，别的 toast 不算", () => {
+    expect(
+      isPluginReloadSuccess(
+        "Reloaded skills, slash commands, task agents, and MCP servers. Extension hooks and tools are unchanged; restart omp to apply their changes.",
+      ),
+    ).toBe(true);
+    expect(
+      isPluginReloadSuccess("Reloaded. Changes are held for the warm prompt cache; `/reload` applies them now."),
+    ).toBe(true);
+    expect(isPluginReloadSuccess("Reloaded; the model already has the current context.")).toBe(true);
+    for (const text of ["", "Error: reload failed", "Reload failed", "Extension hooks and tools are unchanged"]) {
+      expect(isPluginReloadSuccess(text), text).toBe(false);
+    }
   });
 });

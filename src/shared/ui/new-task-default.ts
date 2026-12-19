@@ -3,8 +3,14 @@
 import type { DefaultModelInfo, ModelDefaults, ModelOption, TaskThinkingLevel } from "../ipc.ts";
 import type { Effort } from "../omp-wire/rpc-wire.generated.ts";
 
-/** 从弱到强。`off` 不在里面：它不是 effort，只有任务里 omp 报告了才有。 */
-const effortOrder: readonly Effort[] = ["minimal", "low", "medium", "high", "xhigh", "max"];
+/** 普通推理深度，从弱到强。`off` 不在里面：它不是 effort，只有任务里 omp 报告了才有。 */
+const standardEffortOrder: readonly Effort[] = ["minimal", "low", "medium", "high", "xhigh", "max"];
+
+/**
+ * 全部 effort，从弱到强。`persistent` 是 omp 19.6 起的可选长运行模式，不是普通深度：
+ * 模型不支持时不能按距离钳到 `max`（omp clampThinkingLevelForModel 的专门回退规则）。
+ */
+const effortOrder: readonly Effort[] = [...standardEffortOrder, "persistent"];
 
 /** 界面上的档位顺序：`auto`（omp 每轮按模型自选）在前，然后 off，再从弱到强。 */
 const levelOrder: readonly TaskThinkingLevel[] = ["auto", "off", ...effortOrder];
@@ -17,11 +23,23 @@ export function toTaskThinkingLevel(value: unknown): TaskThinkingLevel | null {
 }
 
 /**
+ * modelRoles.default 角色值里的显式档位后缀（`provider/model:persistent`）；没有后缀或是 `inherit` 时为 null。
+ * 只有最后一个冒号后是 omp 认得的档位时才算（模型 id 可以自己带冒号，同 role-value.ts 的 splitRoleValue）。
+ */
+function roleThinkingLevel(role: string | null): TaskThinkingLevel | null {
+  if (role === null) return null;
+  const at = role.lastIndexOf(":");
+  if (at <= 0) return null;
+  const suffix = role.slice(at + 1);
+  return suffix === "inherit" ? null : toTaskThinkingLevel(suffix);
+}
+
+/**
  * 选中的模型实际支持的档位，按界面顺序。输入框胶囊、选择对话框的分段条、Alt T、`/effort`、设置里的角色档位都用这一份。
  * - 任务里（`live` 不是 null）：`live` 是 TaskState.thinkingLevels（主进程按 omp 的输入框卡片算的，含 auto、off），原样用；
  *   为空 = 这个模型没有可选的档位，界面不显示强度，不退回全部 effort（omp 的循环里没有的档位选了会报 "not available"）。
  * - 草稿里、起进程前（`live` 为 null）：auto 加模型的 thinking.efforts（不含 off：omp 的 defaultThinkingLevel 不接受 off）；
- *   omp 没给这个模型的思考配置时退回全部 effort。
+ *   omp 没给这个模型的思考配置时退回普通 effort（不猜 `persistent`：它必须由模型声明）。
  * 不支持思考的模型没有档位。
  */
 export function thinkingLevelOptions(
@@ -30,12 +48,14 @@ export function thinkingLevelOptions(
 ): TaskThinkingLevel[] {
   if (model === null || !model.reasoning) return [];
   if (live !== null) return levelOrder.filter((level) => live.includes(level));
-  const efforts: readonly TaskThinkingLevel[] = model.thinkingEfforts ?? effortOrder;
+  const efforts: readonly TaskThinkingLevel[] = model.thinkingEfforts ?? standardEffortOrder;
   return levelOrder.filter((level) => level === "auto" || efforts.includes(level));
 }
 
 /**
- * omp 把设置的档位钳到模型支持的档位：取最近的，一样近取较低的。
+ * omp 把设置的档位钳到模型支持的档位：普通档位取最近的，一样近取较低的；
+ * `persistent` 不是深度（omp clampThinkingLevelForModel）：模型不支持时只回退到模型声明且受支持的默认档位
+ * （`modelDefaultLevel`），否则没有档位（null），不能按距离钳成 `max`。
  * 实测 deepseek-v4-flash（efforts low/high/max）：minimal→low，medium→low，xhigh→high（真实 omp 18.12.2）。
  * `auto` 和 `off` 不是 effort，模型支持时原样保留，不支持时没有可钳的（null）。
  * 草稿没有进程可读回，用同一规则算出 omp 会实际采用的档位。
@@ -43,8 +63,11 @@ export function thinkingLevelOptions(
 export function clampThinkingLevel(
   level: TaskThinkingLevel,
   supported: readonly TaskThinkingLevel[],
+  modelDefaultLevel: TaskThinkingLevel | null = null,
 ): TaskThinkingLevel | null {
   if (supported.includes(level)) return level;
+  if (level === "persistent")
+    return modelDefaultLevel !== null && supported.includes(modelDefaultLevel) ? modelDefaultLevel : null;
   const from = rank(level);
   if (from < 0) return null;
   let best: TaskThinkingLevel | null = null;
@@ -106,16 +129,24 @@ export function resolveNewTaskDefault(
       return m.key.provider === omp?.key.provider && m.key.modelId === omp?.key.modelId;
     }) ?? (role === null ? null : bareIdMatch(models, role.split(":")[0] ?? role));
   const levels = thinkingLevelOptions(model, null);
-  // omp 的 defaultThinkingLevel 不接受 off（settings.md）；auto 照样认（omp 每轮按模型自选，胶囊显示 Auto）。
+  // omp 的启动优先级（sdk.ts pickInitialThinkingLevel）：default 角色的显式 `:档位` 后缀 > 预设 / defaultThinkingLevel
+  // > 模型默认档位 > 全局默认。omp 的 defaultThinkingLevel 不接受 off（settings.md）；auto 照样认（omp 每轮按模型自选，胶囊显示 Auto）。
   const configured =
+    roleThinkingLevel(role) ??
     (defaults.thinkingLevel === "off" ? null : toTaskThinkingLevel(defaults.thinkingLevel)) ??
     toTaskThinkingLevel(omp?.thinkingLevel);
   // 模型没认出来（项目里 modelRoles.default 指向目录里没有的模型、omp 没有默认模型）时没有档位可钳，原样显示配置的档位；
   // 认出来之后按模型的档位钳制，不支持思考的模型钳成 null（胶囊不显示强度）。
+  // persistent 不支持时回退到模型声明且受支持的默认档位，否则 null（见 clampThinkingLevel）。
   return {
     model,
     levels,
-    thinkingLevel: configured === null ? null : model === null ? configured : clampThinkingLevel(configured, levels),
+    thinkingLevel:
+      configured === null
+        ? null
+        : model === null
+          ? configured
+          : clampThinkingLevel(configured, levels, model.thinkingDefaultLevel ?? null),
     pending: false,
     unknownModel: model === null && role !== null ? (role.split(":")[0] ?? role) : null,
   };

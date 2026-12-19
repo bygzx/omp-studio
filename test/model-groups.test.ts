@@ -103,6 +103,10 @@ describe("角色", () => {
       provider: "anthropic",
       modelId: "claude-sonnet",
     });
+    expect(parseRoleSelector("anthropic/claude-sonnet:persistent")).toEqual({
+      provider: "anthropic",
+      modelId: "claude-sonnet",
+    });
     expect(parseRoleSelector("openrouter/x/y")).toEqual({ provider: "openrouter", modelId: "x/y" });
     expect(parseRoleSelector("@smol")).toBeNull();
     expect(parseRoleSelector("plain")).toBeNull();

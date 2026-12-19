@@ -19,6 +19,7 @@ export function toModelOption(info: ModelInfoWithMetrics): ModelOption {
     acceptsImages: info.input.includes("image"),
     maxTokens: info.maxTokens,
     thinkingEfforts: info.thinking ? [...info.thinking.efforts] : null,
+    thinkingDefaultLevel: info.thinking?.defaultLevel ?? null,
     cost: {
       input: info.cost.input,
       output: info.cost.output,

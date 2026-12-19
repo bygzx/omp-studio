@@ -14,11 +14,11 @@ import { useSlashMenu } from "./use-slash-menu.ts";
 import { SlashMenu } from "./SlashMenu.tsx";
 import { ComposerTop } from "./ComposerTop.tsx";
 import { ComposerInput, keepFieldFocus } from "./ComposerInput.tsx";
-import { historyText, viewToText } from "./composer-tokens.ts";
+import { viewToText } from "./composer-tokens.ts";
 import { decideEnter } from "./send-logic.ts";
 import { localizeKeys, primaryMod } from "../../app/platform-keys.ts";
 import { cycleHistory, isCycling, mergeEntries, resetHistoryCursor, shouldCycle } from "./input-history.ts";
-import { recordHistory, useProjectHistory } from "./history-store.ts";
+import { useProjectHistory } from "./history-store.ts";
 import { HistorySearch } from "./HistorySearch.tsx";
 import { decideSlashSend } from "./slash-guard.ts";
 import { withStudioSlash } from "./studio-slash.ts";
@@ -131,10 +131,9 @@ export function Composer({ taskId, fromDraft = false }: { taskId: TaskId; fromDr
     return false;
   };
   const sendNow = (whenBusy: Delivery) => {
-    if (task !== null) recordHistory(task.projectId, historyText(getDraft(taskId)));
     resetHistoryCursor(taskId);
     setSlashNotice(null);
-    void sendDraft(taskId, whenBusy, t);
+    void sendDraft(taskId, whenBusy, t, task?.projectId);
   };
 
   // 输入历史 = 会话里的用户消息 + 这个项目发过的（history-store.ts，studio 自己持久化）；↑ 翻看和 Ctrl+R 搜索用同一份。
@@ -150,13 +149,14 @@ export function Composer({ taskId, fromDraft = false }: { taskId: TaskId; fromDr
     fileMenu.placeCaret(text.length);
   };
 
-  /** 点审批卡上动作名为 `act` 的按钮（和用鼠标点同一个 `action` 事件）；卡上没有这个按钮就什么都不做。 */
-  const gateAction = (act: string) => {
+  /** 点审批卡上动作名为 `act` 的按钮（和用鼠标点同一个 `action` 事件）；卡上没有这个按钮返回 false。 */
+  const gateAction = (act: string): boolean => {
     const button = peekGateButton(taskId, act);
-    if (button === null) return;
+    if (button === null) return false;
     window.studio
       .sendTspEvent(taskId, { ev: "action", sf: button.sf, id: button.id, act })
       .catch((error: unknown) => reportError(t, error));
+    return true;
   };
 
   // omp 聚焦到某个子代理时（状态行上方有横幅），输入框发的话都是给它的：占位符写明是谁。
@@ -286,6 +286,7 @@ export function Composer({ taskId, fromDraft = false }: { taskId: TaskId; fromDr
       }
     }
     // 审批门：Ctrl+O = 键帽上的 Details（omp 的 `app.tools.expand`），输入框有焦点时 omp 收不到这个键。
+    // 没有 Details 按钮（19.8 原生审批卡直接展示详情）时把按键照旧交给 omp：omp 的审批卡自己处理 app.tools.expand。
     if (
       approval &&
       !composing &&
@@ -295,7 +296,9 @@ export function Composer({ taskId, fromDraft = false }: { taskId: TaskId; fromDr
       event.key.toLowerCase() === "o"
     ) {
       event.preventDefault();
-      gateAction(GATE_ACTION_DETAILS);
+      if (!gateAction(GATE_ACTION_DETAILS)) {
+        window.studio.sendTspKeys(taskId, "\x0f").catch((error: unknown) => reportError(t, error));
+      }
       return;
     }
     const action = decideEnter(

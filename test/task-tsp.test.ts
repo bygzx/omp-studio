@@ -1,7 +1,7 @@
 // 任务池 + TSP 任务：TspRunner 的生命周期和状态推导、会话文件和标题、老 rpc 任务的迁移。
 // 进程是 test/fake-omp/fake-tsp-omp.ts（伪终端里回放 fixtures/tsp 的录制）。
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, mkdtemp, open, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, open, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -204,6 +204,47 @@ async function waitForLog(file: string, predicate: (records: LogRecord[]) => boo
 }
 
 describe("任务池：TSP 任务", () => {
+  it("审批 19.8（approval-19-8）：omp.approval 卡合成 tsp-approval 门，带草稿发送走新 composer，批准后 running → idle", async () => {
+    const lines = loadTspFixture("approval-19-8");
+    const events = recordedUserEvents(lines).map((entry) => entry.event as unknown as TspEvent);
+    const send = events.find((event) => event.ev === "send");
+    const approve = events.find((event) => event.ev === "action");
+    if (send?.ev !== "send" || approve?.ev !== "action") throw new Error("unexpected approval-19-8 fixture");
+    const h = await harness();
+    h.next.fixture = "approval-19-8";
+    h.next.speed = 20;
+    const created = await h.pool.createTask({ projectId: h.projectId });
+    await h.events.until(created.id, (state) => state.status === "idle");
+
+    await h.pool.sendPrompt(created.id, { text: send.text, whenBusy: "steer" });
+    // OSC blocked 先到（标题是 msg 首行），门节点到达后换成节点标题（omp 19.8 是工具名 bash）。
+    const waiting = await h.events.until(
+      created.id,
+      (state) => state.status === "needs_you" && state.dialogs[0]?.title === "bash",
+    );
+    // GateNotifier 靠 dialogs[0] 发"等你确认"通知：omp 19.8 的 omp.approval 也合成审批门。
+    expect(waiting.dialogs[0]).toMatchObject({ id: "tsp-approval", kind: "confirm", title: "bash" });
+    await expect(h.pool.setTaskModel(created.id, flashKey)).rejects.toThrow(/composer_unavailable/);
+    await h.pool.sendPrompt(created.id, { text: "先别跑这个", whenBusy: "steer" });
+    await waitForLog(h.log, (records) =>
+      records.some(
+        (record) =>
+          record.kind === "tsp" &&
+          record.body?.["ev"] === "send" &&
+          record.body["id"] === "dock/composer/composer/line/input" &&
+          record.body["text"] === "先别跑这个",
+      ),
+    );
+
+    h.pool.sendTspEvent(created.id, approve);
+    const done = await h.events.until(
+      created.id,
+      (state) => state.status === "idle" && state.lastTurn?.status === "completed",
+    );
+    expect(h.events.statuses(created.id)).toEqual(["starting", "idle", "running", "needs_you", "running", "idle"]);
+    expect(done.dialogs).toEqual([]);
+  }, 60_000);
+
   it("TSP 任务：starting → idle → running → needs_you（审批门）→ running → idle，节点树和批次一致", async () => {
     const events = approvalEvents();
     const h = await harness();
@@ -1235,6 +1276,58 @@ describe("TSP 任务：目标模式（/goal，omp 18.12.5 录制 goal-flow：一
     const created = await h.pool.createTask({ projectId: h.projectId });
     await h.events.until(created.id, (state) => state.status === "idle");
     await expect(h.pool.taskGoal(created.id, "create", "  \n ")).rejects.toThrow("goal objective is empty");
+  }, 60_000);
+});
+
+describe("TSP 任务：composer.bar 去掉 mode 时的模式回读（OMP-8）", () => {
+  it("文档没有 mode 片段时用会话文件的 mode_change：启动即显示 precise，命令切换后同步变回", async () => {
+    const dir = await mkdtemp(path.join(scratch, "mode-bar-hidden-"));
+    const fixture = path.join(dir, "modes-bar-hidden.jsonl");
+    // modes-19-8 的启动帧 + 第一条 `/precise` 的 send；去掉后面添加 mode 事实片段的帧（用户把 mode 从 composer.bar 移除了）。
+    const source = readFileSync(path.join(root, "fixtures", "tsp", "modes-19-8.jsonl"), "utf8")
+      .split("\n")
+      .filter((line) => line !== "");
+    await writeFile(fixture, `${source.slice(0, 6).join("\n")}\n`);
+
+    const sessionFile = path.join(dir, "session.jsonl");
+    const line = (entry: object) => `${JSON.stringify(entry)}\n`;
+    await writeFile(
+      sessionFile,
+      line({ type: "session", version: 3, id: "s", timestamp: "2026-12-18T00:00:00.000Z", cwd: projectDir }) +
+        line({ type: "mode_change", id: "m1", mode: "precise" }),
+    );
+
+    const h = await harness();
+    h.next.fixture = fixture;
+    h.next.env = { FAKE_TSP_SESSION_FILE: sessionFile };
+    const created = await h.pool.createTask({ projectId: h.projectId });
+    const started = await h.events.until(created.id, (state) => state.status === "idle" && state.composerMode !== null);
+    expect(started.composerMode).toEqual({ kind: "precise" });
+
+    const sentPrecise = (count: number) => (records: LogRecord[]) =>
+      records.filter((record) => record.body?.["ev"] === "send" && record.body?.["text"] === "/precise").length >=
+      count;
+    // 命令发 `/precise`（退出）：omp 把 mode_change none 追加进会话文件，轮询读到后模式消失。
+    const off = h.pool.runTaskCommand(created.id, { kind: "precise" });
+    await waitForLog(h.log, sentPrecise(1));
+    await appendFile(sessionFile, line({ type: "mode_change", id: "m2", mode: "none" }));
+    await expect(off).resolves.toEqual({ text: "" });
+    await h.events.until(created.id, (state) => state.composerMode === null);
+
+    // 再发一次：会话文件记 precise，回读成 precise。
+    const on = h.pool.runTaskCommand(created.id, { kind: "precise" });
+    await waitForLog(h.log, sentPrecise(2));
+    await appendFile(sessionFile, line({ type: "mode_change", id: "m3", mode: "precise" }));
+    await expect(on).resolves.toEqual({ text: "" });
+    await h.events.until(created.id, (state) => state.composerMode?.kind === "precise");
+
+    const sent = readFileSync(h.log, "utf8")
+      .split("\n")
+      .filter((line) => line !== "")
+      .map((line) => JSON.parse(line) as LogRecord)
+      .filter((record) => record.body?.["ev"] === "send")
+      .map((record) => record.body?.["text"]);
+    expect(sent).toEqual(["/precise", "/precise"]);
   }, 60_000);
 });
 

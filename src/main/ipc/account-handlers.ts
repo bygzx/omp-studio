@@ -89,8 +89,12 @@ export const accountHandlers: HandlerGroup<
   logout: async (providerId, credentialId) => {
     const id = parseProviderId(providerId);
     const credential = parseInteger(credentialId, "credentialId", 0, Number.MAX_SAFE_INTEGER);
-    await serviceOmp.use((connection) => connection.request("logout", { providerId: id, credentialId: credential }));
+    // 返回体里的 signOutError / remainingSource 要原样交给界面：本机凭据删了不等于 provider 上也断开了。
+    const result = await serviceOmp.use((connection) =>
+      connection.request("logout", { providerId: id, credentialId: credential }),
+    );
     startupCache().forgetCatalog();
+    return result;
   },
   // omp 实际取 key 的变量（provider-keys.ts 的 providerKeyEnv）写在 agent 目录 `.env` 里时改那一行（omp 优先用它，存凭据库不生效，setEnvKey）；否则存凭据库。
   saveApiKey: async (providerId, key) => {

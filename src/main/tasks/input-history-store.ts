@@ -1,7 +1,7 @@
 // 输入历史的落盘（userData/input-history.json）：按项目分开，每个项目最多 MAX_HISTORY 条，只存文字（附件、图片、粘贴占位符都不存）。
 // 不 import electron：文件路径由调用方给（可能带空格和中文），单元测试直接实例化。
 import { readFile } from "node:fs/promises";
-import { MAX_HISTORY, pushEntry } from "../../shared/input-history.ts";
+import { MAX_HISTORY, MAX_HISTORY_CHARS, pushEntry } from "../../shared/input-history.ts";
 import { writeFileAtomic } from "./atomic-write.ts";
 
 /** 最多记多少个项目；超过时丢最久没发过消息的那个（对象的插入顺序 = 最近发过消息的在最后）。 */
@@ -43,10 +43,41 @@ export class InputHistoryStore {
 
   /** 记一条（空的、太长的、和上一条相同的不记）。 */
   async record(projectId: string, text: string): Promise<void> {
+    await this.#save(projectId, (before) => pushEntry(before, text));
+  }
+
+  /**
+   * 把最近一条等于 `from` 的历史换成 `to`（secret 粘贴确认后从候选占位符改回普通文字时用；
+   * 找不到就不动）。落盘和 `record` 同一条串行队列。
+   */
+  async replace(projectId: string, from: string, to: string): Promise<void> {
+    const fromTrimmed = from.trim();
+    const toTrimmed = to.trim();
+    await this.#save(projectId, (before) => {
+      let index = -1;
+      for (let i = before.length - 1; i >= 0; i--) {
+        if (before[i] === fromTrimmed) {
+          index = i;
+          break;
+        }
+      }
+      if (index < 0) return before;
+      if (toTrimmed === "" || toTrimmed.length > MAX_HISTORY_CHARS) {
+        const next = [...before];
+        next.splice(index, 1);
+        return next;
+      }
+      const next = [...before];
+      next[index] = toTrimmed;
+      return next;
+    });
+  }
+
+  async #save(projectId: string, update: (before: string[]) => string[]): Promise<void> {
     const projects = await this.#load();
     const before = projects.get(projectId) ?? [];
-    const after = pushEntry(before, text);
-    if (after.length === before.length && after.at(-1) === before.at(-1)) return;
+    const after = update(before);
+    if (after.length === before.length && after.every((entry, index) => entry === before[index])) return;
     projects.delete(projectId);
     projects.set(projectId, after);
     while (projects.size > MAX_PROJECTS) projects.delete(projects.keys().next().value as string);

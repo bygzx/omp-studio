@@ -1,16 +1,17 @@
-// 工具行里的模式胶囊（spec §4.14）：omp 的状态行"模式"片段（Plan / Plan (paused) / Prewalk / Vibe / Loop，Loop 带剩余次数或时长），
-// 只在有模式时出现；点开浮层：当前模式的开关和动作（session-toggles/ModeSection.tsx）。没有模式时开关在"会话开关"菜单里。
-// 目标模式不在这里（GoalStrip）。数据是 TaskState.composerMode（主进程读 omp 的状态行，shared/tsp/composer-facts.ts）。
+// 工具行里的模式胶囊（spec §4.14）：omp 的状态行"模式"片段（Plan / Plan (paused) / Prewalk / Vibe / Precise / Loop，
+// Loop 带剩余次数或时长），只在有模式时出现；点开浮层：当前模式的开关和动作（session-toggles/ModeSection.tsx）。
+// 没有模式时开关在"会话开关"菜单里。目标模式不在这里（GoalStrip）。
+// 数据是 TaskState.composerMode（主进程读 omp 的状态行，shared/tsp/composer-facts.ts；composer.bar 去掉 mode 时从会话文件补齐）。
 import { useEffect, useState } from "react";
 import type { TaskId, TaskState } from "../../../../shared/ipc.ts";
 import { useT } from "../../i18n/use-t.ts";
-import { Bolt, MapIcon, Restart, Sparkle } from "../../icons.tsx";
+import { Bolt, MapIcon, Restart, Sparkle, Target } from "../../icons.tsx";
 import { Popover } from "../../ui/Popover.tsx";
 import { modeChipLabel } from "../session-toggles/mode-format.ts";
 import { ModeSection } from "../session-toggles/ModeSection.tsx";
 import "../session-toggles/toggles.css";
 
-const icons = { plan: MapIcon, prewalk: Bolt, vibe: Sparkle, loop: Restart } as const;
+const icons = { plan: MapIcon, prewalk: Bolt, vibe: Sparkle, precise: Target, loop: Restart } as const;
 
 export function ModeChip({ taskId, task }: { taskId: TaskId; task: TaskState }) {
   const t = useT();

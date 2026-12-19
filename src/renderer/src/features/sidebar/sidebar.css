@@ -58,9 +58,13 @@
     background var(--dur-instant) var(--ease-out),
     border-color var(--dur-instant) var(--ease-out);
 }
+/* 图标块（2026-12-18 所有者定）：20px 圆角块作视觉锚点，图标在块内 14px */
 .sb-new .icon {
-  width: 15px;
-  height: 15px;
+  width: 20px;
+  height: 20px;
+  padding: 3px;
+  background: var(--bg-active);
+  border-radius: var(--radius-md);
 }
 .sb-new:hover {
   background: var(--bg-hover);
@@ -212,8 +216,9 @@
   background: transparent;
 }
 /* 文件夹：头部（箭头 + 名称，折叠时行数）+ 任务和会话混排的行 */
+/* 分组之间留白 10px（2026-12-18 所有者定；原来 4px） */
 .sb-folder + .sb-folder {
-  margin-top: var(--space-1);
+  margin-top: var(--space-2-5);
 }
 /* 拖文件夹换位置：被拖的那个变淡，插入线画在落点文件夹的上边或下边（落在两个文件夹之间的空隙里） */
 .sb-folder {
@@ -233,10 +238,10 @@
   pointer-events: none;
 }
 .sb-folder[data-drop="before"]::after {
-  top: calc(-1 * var(--space-1) / 2 - 1px);
+  top: calc(-1 * var(--space-2-5) / 2 - 1px);
 }
 .sb-folder[data-drop="after"]::after {
-  bottom: calc(-1 * var(--space-1) / 2 - 1px);
+  bottom: calc(-1 * var(--space-2-5) / 2 - 1px);
 }
 .sb-show-more-flat {
   padding-left: var(--space-2);
@@ -473,11 +478,17 @@
 .sb-row:active:not([data-selected="true"]) {
   background: var(--bg-active);
 }
+/* 选中行（2026-12-18 所有者定）：白卡片 + 细描边 + 阴影保留，左侧加 2px 强调条；
+   最左的 .task-color 竖条右移避让强调条（不改字重，行高仍 --row-task 32px）。 */
 .sb-row[data-selected="true"] {
   background: var(--bg-raised);
   box-shadow:
+    inset 2px 0 0 var(--accent),
     0 0 0 1px var(--border-subtle),
     var(--shadow-1);
+}
+.sb-row[data-selected="true"] .task-color {
+  left: 7px;
 }
 .sb-row-main {
   display: flex;
@@ -515,7 +526,7 @@
   flex: none;
   min-width: var(--control-h-sm);
   font-family: var(--font-sans);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-2xs);
   color: var(--text-3);
   font-variant-numeric: tabular-nums;
   text-align: right;

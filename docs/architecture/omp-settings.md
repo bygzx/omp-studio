@@ -53,7 +53,7 @@
 | 键（前缀） | 为什么没用 |
 |---|---|
 | `theme.*`、`symbolPreset`、`colorBlindMode`、`statusLine.*`（含 `leftSegments`/`rightSegments`/`segmentOptions`）、`showHardwareCursor` | TUI 的配色、符号、状态栏、光标；rpc-ui 不渲染（差分实测无变化，描述都是 TUI） |
-| `tui.*`（含 `tui.vimMode`、`tui.maxInline*`）、`display.*`、`terminal.*` | 终端渲染、鼠标、超链接、标题栏、进度条、内联图片等 |
+| `tui.*`（含 `tui.vimMode`、`tui.maxInline*`）、`display.*`（`display.usage.enabled` / `display.usage.items` 除外，见 TSP 核对）、`terminal.*` | 终端渲染、鼠标、超链接、标题栏、进度条、内联图片等 |
 | `composer.*` | TUI 输入框的形状、token 速率、被清空草稿的回溯、"预测下一条"灰字；omp-studio 有自己的输入框 |
 | `input.*`、`doubleEscapeAction`、`treeFilterMode`、`autocompleteMaxVisible`、`spelling.*`、`emojiAutocomplete`、`paste.*` | TUI 编辑器的键位和自动补全 |
 | `startup.*`、`update.channel`、`marketplace.autoUpdate`、`setupVersion`、`autoResume` | 交互式启动时的闪屏、更新检查、引导；rpc-ui 由 omp-studio 自己管会话和更新（`autoResume` 是"续上当前目录最近会话"，omp-studio 总是显式打开会话） |
@@ -85,11 +85,13 @@
 | `hideThinkingBlock`、`expandThinkingBlocks` | 模型与 reasoning（模型页“思考块”小块） | **实测，TSP 下起作用**（`STUDIO_TEST_MODEL` 那个便宜模型，`--thinking high`，同一句 prompt，三次运行：默认 / `hideThinkingBlock=true` / `expandThinkingBlocks=true`）。默认：思考块 `omp.thinking.live` 以 `collapsed:false` 出现，思考结束时 `set q.k0 {role:"omp.thinking", collapsed:true, took}`、头部换成 `Thought for 1s`。`expandThinkingBlocks=true`：结束时 **不再** 发 `collapsed:true`，块保持展开（`took` 照发）。`hideThinkingBlock=true`：思考中的块一出现就是 `collapsed:true`（正文仍在流），思考一结束整个块 `del q.k0`（对话里不留）。omp 的 `assistant-message` 组件按这两个设置取舍同一棵节点树，studio 的折叠状态跟着节点的 `collapsed` 走，所以两项都直接生效，studio 不用另做 |
 | `recap.enabled`、`recap.idleSeconds` | 对话行为 | omp 空闲一段时间后发 `omp.recap` 节点（studio 的 `RecapRow` 渲染，只显示最新一条）；关掉就不再发、也不再写 `history.db` 的 `session_recaps`（恢复会话时补的回顾同样没有）。设置决定 omp 发不发这个节点，所以放出来。没有逐项录制对比，依据是 omp 源码 `interactive-mode` 里的回顾定时器和 studio 已有的 `omp.recap` 处理 [推测，未单独实测关掉后的帧] |
 | `ask.notify`、`completion.notify`、`error.notify` | 对话行为（通用页“通知与回顾”一节） | **studio 的系统通知直接读这三项**（见下），studio 没有自己的开关。取值 `on` \| `off`，默认 ask 开、completion 开、error 关（`omp config list` 实测） |
+| `display.usage.enabled`、`display.usage.items` | 对话行为（高级） | **studio 恢复会话补每轮用量脚注时直接读这两项**（`turn-footer.ts` 的 `resolveUsageItems`，和 omp 实时行同一份 `display.usage`）：`enabled=false` 不补行，`items` 只显示选中的 `turn.time` / `turn.tokens` / `turn.cost`。放出来才能在 studio 设置页改；同前缀的其他 `display.*` 仍是终端专用隐藏。 |
 
 ### 仍然隐藏的，以及核对结果
 
 - `terminal.programStatus`：**保持隐藏**。studio 靠 omp 发的 OSC 7501 做任务状态（运行 / 等你 / 完成 / 出错），用户不应该能关掉它（关掉状态点就坏了）。同前缀的 `terminal.showImages`、`terminal.showProgress` 也隐藏：进度条是终端标签页的东西；`terminal.showImages=false` 的对比运行里节点集合多出了 `omp.overlay.console` / `omp.actions` / `omp.btn`，但没有一个和图片显示相关，看起来是那次运行里模型出错弹出的控制台浮层，不是这项设置的效果 [推测，未重复]。
 - **差分实测（`display.*`、`tui.*`、`composer.*`、`terminal.*`、`git.enabled`、`goal.statusInFooter`、`task.showResolvedModelBadge`、`statusLine.showHookStatus`、`colorBlindMode`，共 27 项，每项翻一次，让模型跑一次 bash 再答）**：节点 role 集合、节点种类和用量行文字 **没有变化** 的有：`display.hideToolActivity`、`display.showTurnTime`、`display.cacheMissMarker`、`display.collapseCompacted`、`display.subagentLivePreview`、`display.smoothStreaming`、`display.pinnedAgents`、`tui.tight`、`tui.renderMermaid`、`tui.renderSvg`、`tui.autoGraph`、`tui.hyperlinks`、`tui.titleState`、`tui.vimMode`、`tui.reactions`（提示词变了、节点不变；`tui.reactions` 本来就在 `measuredEffective` 里单独放出）、`composer.tokenRate`、`composer.predictions`、`git.enabled`、`goal.statusInFooter`、`task.showResolvedModelBadge`、`statusLine.showHookStatus`、`colorBlindMode`、`terminal.showProgress`——这些在这一次简单对话里看不到效果，保持隐藏（它们改的是终端里的显示；studio 不画对应的东西）。**有变化的只有 `display.showTokenUsage`**：打开后每条助手消息多一个 `omp.usage.turn` 节点（含 `rate` 速率节点），studio 已经有自己的每轮用量脚注（`omp.turn.usage`），多一行重复信息，所以也保持隐藏。**没能测的**：`display.shimmer=none`、`title.icons=none` 两次运行都因探针脚本的错误没跑出来，按原判断（终端动画、标题图标）隐藏。
+- `display.usage.enabled` / `display.usage.items` 不在上面的隐藏名单里：omp 19.8 用它们控制每轮用量行，studio 恢复会话补的用量脚注也按它们显示（见上表）。旧版本 omp 的 `display.showTokenUsage` / `display.showTurnTime` 已由 omp 迁移到 `display.usage.items`，当前版本仍按终端外观隐藏。
 - `composer.*`、`input.*`、`doubleEscapeAction`、`treeFilterMode`、`autocompleteMaxVisible`、`spelling.*`、`emojiAutocomplete`、`paste.*`、`startup.*`、`update.channel`、`marketplace.autoUpdate`、`setupVersion`、`autoResume`、`theme.*`、`symbolPreset`、`statusLine.*`、`showHardwareCursor`、`title.icons`：理由同上一节，studio 的输入框、会话管理、更新、外观都是自己的；没有再逐个实测。
 
 ### studio 的系统通知遵守 omp 的 `*.notify`

@@ -68,7 +68,7 @@ export interface RunSignal {
   msg: string | null;
   /** 这一轮的结局：从上一轮开始（`working` 或 `beginRun`）之后收到的最后一条 done / idle / error；还没结束为 null。 */
   ended: Extract<RunState, "done" | "idle" | "error"> | null;
-  /** 这条 blocked 期间，对应的门节点（`omp.editor.ask*`）出现过：之后门节点没了就说明用户已经答了（见 `blockedOpen`）。 */
+  /** 这条 blocked 期间，对应的审批/提问门节点（`omp.approval`、`omp.editor.ask*`、`omp.ask.card`）出现过：之后门节点没了就说明用户已经答了（见 `blockedOpen`）。 */
   gateShown: boolean;
 }
 

@@ -7,6 +7,8 @@
 // 每个功能切片在自己的注释块里追加联合成员、`parse*` 的 case 和 `*CommandText` 的 case；先重读再改，不动别人的块。
 // 命令文本的格式不是 omp 的契约：用 omp 18.12.5 实测原文（native-ui-plan §2.1/§2.2）写单测，解析不了的输出界面显示原文。
 
+import { compareVersions } from "../omp-version.ts";
+
 // ───────── 共用校验 ─────────
 
 /** 命令里的名字（MCP 服务器名、预设名等）：字母数字和 `._-`，不含空白和引号，拼进命令行不会被切开。 */
@@ -104,8 +106,104 @@ const TOGGLE_SLASH: Record<(typeof TOGGLE_NAMES)[number], string> = {
 };
 /** `arm` = 不带参数的 `/prewalk`（单发动作）。 */
 const PREWALK_OPS = ["arm", "restart", "off"] as const;
-const MODEL_PRESET_OPS = ["list", "save", "switch", "delete"] as const;
+const MODEL_PRESET_OPS = ["list", "save", "switch", "clear", "delete"] as const;
 const BROWSER_MODES = ["headless", "visible"] as const;
+
+const PLUGIN_RELOAD_MODES = ["legacy", "keep"] as const;
+export type PluginReloadMode = (typeof PLUGIN_RELOAD_MODES)[number];
+
+/**
+ * omp 19.8.0 起 `/reload-plugins` 被 `/reload keep` 取代；19.7.0 仍用旧命令。版本未知返回 null：
+ * 调用方不能猜一条可能被 omp 当成 prompt 发给模型的命令。预发布版按核心版本算（19.8.0-canary 已有新命令）。
+ */
+export function pluginReloadMode(version: string | null | undefined): PluginReloadMode | null {
+  if (typeof version !== "string") return null;
+  const core = version.trim().split(/[-+]/, 1)[0] ?? "";
+  if (!/^\d+\.\d+\.\d+$/.test(core)) return null;
+  return compareVersions(core, "19.8.0") >= 0 ? "keep" : "legacy";
+}
+
+/** 两版插件重载成功的状态 toast 都以 "Reloaded" 开头；别的 toast 不能算成功。 */
+export function isPluginReloadSuccess(text: string): boolean {
+  return text.trimStart().startsWith("Reloaded");
+}
+
+export interface PluginReloadStatus {
+  state: string;
+  version?: string | null;
+}
+
+/** 插件重载需要的宿主能力（渲染进程传 window.studio；单测传假实现）。 */
+export interface PluginReloadHost<Id extends string> {
+  getOmpStatus(): Promise<PluginReloadStatus>;
+  runTaskCommand(taskId: Id, cmd: TaskCommand): Promise<{ text: string }>;
+}
+
+/** 读当前 omp 版本并选重载方式；状态/版本未知时抛错，调用方不得猜着发命令。 */
+async function resolvePluginReloadMode(
+  host: Pick<PluginReloadHost<string>, "getOmpStatus">,
+): Promise<PluginReloadMode> {
+  const status = await host.getOmpStatus();
+  if (status.state !== "ready") throw new Error(`omp is not ready (${status.state})`);
+  const mode = pluginReloadMode(status.version);
+  if (mode === null) throw new Error(`unsupported omp version for plugin reload: ${String(status.version)}`);
+  return mode;
+}
+
+/** 按版本方式在一个任务里重载插件；只有 omp 确认成功才返回，失败抛错。 */
+async function runPluginReload<Id extends string>(
+  host: Pick<PluginReloadHost<Id>, "runTaskCommand">,
+  taskId: Id,
+  mode: PluginReloadMode,
+): Promise<void> {
+  const { text } = await host.runTaskCommand(taskId, { kind: "reloadPlugins", mode });
+  if (!isPluginReloadSuccess(text)) throw new Error(text || "omp did not confirm the plugin reload");
+}
+
+/** 单个任务里重载插件（19.7 `/reload-plugins`，19.8 起 `/reload keep`）。 */
+export async function reloadPluginsInTask<Id extends string>(host: PluginReloadHost<Id>, taskId: Id): Promise<void> {
+  await runPluginReload(host, taskId, await resolvePluginReloadMode(host));
+}
+
+export interface PluginReloadTask<Id extends string> {
+  id: Id;
+  status: string;
+}
+
+/**
+ * 在空闲任务里批量重载插件：版本只判断一次，每个空闲任务用同一命令；一个失败不影响其他。
+ * 返回成功数、忙任务数和失败列表；失败不会被计入成功。
+ */
+export async function reloadPluginsInIdleTasks<Id extends string>(
+  host: PluginReloadHost<Id>,
+  tasks: readonly PluginReloadTask<Id>[],
+): Promise<{ busy: number; done: number; failures: unknown[] }> {
+  const idle = tasks.filter((task) => task.status === "idle");
+  const busy = tasks.filter(
+    (task) => task.status === "running" || task.status === "needs_you" || task.status === "starting",
+  ).length;
+  const failures: unknown[] = [];
+  let done = 0;
+  if (idle.length > 0) {
+    let mode: PluginReloadMode | null = null;
+    try {
+      mode = await resolvePluginReloadMode(host);
+    } catch (error) {
+      failures.push(error);
+    }
+    if (mode !== null) {
+      for (const task of idle) {
+        try {
+          await runPluginReload(host, task.id, mode);
+          done += 1;
+        } catch (error) {
+          failures.push(error);
+        }
+      }
+    }
+  }
+  return { busy, done, failures };
+}
 
 export type TaskCommand =
   | { kind: "toggle"; name: (typeof TOGGLE_NAMES)[number]; on: boolean }
@@ -116,11 +214,12 @@ export type TaskCommand =
   | { kind: "compact" }
   /** `id` 是作业 id（如 `bg_1`）或 "all"。 */
   | { kind: "jobsKill"; id: string }
-  | { kind: "reloadPlugins" }
+  /** 插件重载命令随 omp 版本变：19.7 用 `/reload-plugins`，19.8 起用 `/reload keep`（`pluginReloadMode` 按版本选）。 */
+  | { kind: "reloadPlugins"; mode: PluginReloadMode }
   | { kind: "dirs" }
   | { kind: "addDir"; path: string }
   | { kind: "removeDir"; path: string }
-  | { kind: "modelPreset"; op: "list" }
+  | { kind: "modelPreset"; op: "list" | "clear" }
   | { kind: "modelPreset"; op: "save" | "switch" | "delete"; name: string }
   | { kind: "browserMode"; mode: (typeof BROWSER_MODES)[number] }
   | { kind: "prewalk"; op: (typeof PREWALK_OPS)[number] }
@@ -131,8 +230,8 @@ export type TaskCommand =
   | { kind: "todo"; op: "done" | "drop" | "rm"; target?: string }
   /** `/todo append [<阶段>] <任务>`：阶段模糊匹配已有的，没有就新建；省略阶段 = 追加到最后一个阶段。 */
   | { kind: "todo"; op: "append"; task: string; phase?: string }
-  /** `/handoff`：把会话总结成交接文档并就地压缩（omp 18.12.6）。 */
-  | { kind: "handoff" }
+  /** `/handoff`：把会话总结成交接文档并就地压缩（omp 18.12.6）；`local: true` = `/handoff --local`（omp 19.5.0 起，不经模型写本地 brief）。 */
+  | { kind: "handoff"; local?: boolean }
   // ── B1Status：模式（`/plan` `/plan-review` `/vibe` `/loop`，omp 18.12.6 实测见 docs/architecture/conversation.md「模式与状态区」）──
   /** `/plan`：切换计划模式（开 → 退出到 `Plan (paused)` → 关闭）；发之前看模式，结果以 omp 的状态行为准。 */
   | { kind: "plan" }
@@ -140,6 +239,8 @@ export type TaskCommand =
   | { kind: "planReview" }
   /** `/vibe`：切换 vibe 模式。 */
   | { kind: "vibe" }
+  /** `/precise`：切换 precise 模式（omp 19.6 起；开 → 关；和 Plan / Vibe / Goal 互斥）。 */
+  | { kind: "precise" }
   /** `/loop [次数|时长] [--while|--until '<命令>'] [提示]`：只在循环关着时开启。 */
   | { kind: "loopStart"; limit?: string; condition?: { until: boolean; command: string }; prompt?: string }
   /** `/loop`：循环开着时关闭。 */
@@ -157,9 +258,10 @@ export function parseTaskCommand(value: unknown): TaskCommand {
     case "retry":
     case "trace":
     case "compact":
-    case "reloadPlugins":
     case "dirs":
       return { kind: input["kind"] };
+    case "reloadPlugins":
+      return { kind: "reloadPlugins", mode: oneOf(input["mode"], PLUGIN_RELOAD_MODES, "mode") };
     case "jobsKill": {
       const id = input["id"];
       return { kind: "jobsKill", id: id === "all" ? "all" : name(id, "id") };
@@ -169,7 +271,7 @@ export function parseTaskCommand(value: unknown): TaskCommand {
       return { kind: input["kind"], path: line(input["path"], "path") };
     case "modelPreset": {
       const op = oneOf(input["op"], MODEL_PRESET_OPS, "op");
-      return op === "list"
+      return op === "list" || op === "clear"
         ? { kind: "modelPreset", op }
         : { kind: "modelPreset", op, name: presetName(op, input["name"]) };
     }
@@ -179,11 +281,14 @@ export function parseTaskCommand(value: unknown): TaskCommand {
       return { kind: "prewalk", op: oneOf(input["op"], PREWALK_OPS, "op") };
     case "todo":
       return parseTodo(input);
-    case "handoff":
-      return { kind: "handoff" };
+    case "handoff": {
+      if (input["local"] === undefined) return { kind: "handoff" };
+      return bool(input["local"], "local") ? { kind: "handoff", local: true } : { kind: "handoff" };
+    }
     case "plan":
     case "planReview":
     case "vibe":
+    case "precise":
     case "loopStop":
       return { kind: input["kind"] };
     case "loopStart":
@@ -209,7 +314,7 @@ export function taskCommandText(cmd: TaskCommand): string {
     case "jobsKill":
       return `/jobs kill ${cmd.id}`;
     case "reloadPlugins":
-      return "/reload-plugins";
+      return cmd.mode === "keep" ? "/reload keep" : "/reload-plugins";
     case "dirs":
       return "/dirs";
     case "addDir":
@@ -217,7 +322,7 @@ export function taskCommandText(cmd: TaskCommand): string {
     case "removeDir":
       return `/remove-dir ${line(cmd.path, "path")}`;
     case "modelPreset":
-      return cmd.op === "list" ? "/modelpreset list" : `/modelpreset ${cmd.op} ${presetName(cmd.op, cmd.name)}`;
+      return "name" in cmd ? `/modelpreset ${cmd.op} ${presetName(cmd.op, cmd.name)}` : `/modelpreset ${cmd.op}`;
     case "browserMode":
       return `/browser ${cmd.mode}`;
     case "prewalk":
@@ -225,13 +330,15 @@ export function taskCommandText(cmd: TaskCommand): string {
     case "todo":
       return todoText(cmd);
     case "handoff":
-      return "/handoff";
+      return cmd.local === true ? "/handoff --local" : "/handoff";
     case "plan":
       return "/plan";
     case "planReview":
       return "/plan-review";
     case "vibe":
       return "/vibe";
+    case "precise":
+      return "/precise";
     case "loopStart":
       return loopStartText(cmd);
     case "loopStop":

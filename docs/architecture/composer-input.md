@@ -5,8 +5,8 @@
 ## 1. 斜杠菜单的命令表
 
 - 来源：任务目录（`TspRunner.cwd`，含 `/move`、worktree）里的项目 rpc-ui（`main/service/project-omp-instance.ts` 的 `ProjectOmpPool`）的 `get_available_commands`；项目 skill、自定义命令、扩展命令都在里面。草稿页（没有目录）用服务进程。
-- **按目录缓存**（`main/service/slash-commands.ts`，单例在 `slash-commands-instance.ts`，第一次用到时才建：启动缓存要等 userData 定下来；存在启动缓存文件里，目录数有上限）：取一次就要起一个完整的 omp（约 600 MB、几秒 CPU，omp 18.13.3），而打开任务、每次敲 `/` 都会来要。目录的输入指纹（studio 版本 + omp 版本 + omp 找命令、skill、扩展、MCP 服务器的那些位置的修改时间，位置清单见 `slashCommandInputs`，取自 `omp://slash-command-internals.md`、`skills.md`、`extension-loading.md`、`marketplace.md`、`mcp-config.md`，omp 18.13.3，没有逐个实测）和记下时一样就直接给上次的列表，不起 omp；没记过或指纹变了才现取。空列表不记。测试：`test/slash-command-cache.test.ts`。
-- 盲区：目录的修改时间只在增删子项时变，只改已有 skill / 命令文件的内容不会让指纹变；`.claude/commands` 只看到下一层子目录；`~/.claude.json`（Claude Code 一直在写）不进指纹；MCP 服务器上 prompt 的增减不改任何文件。这些要等别的输入变了或项目进程推来新列表才更新。
+- **按目录缓存**（`main/service/slash-commands.ts`，单例在 `slash-commands-instance.ts`，第一次用到时才建：启动缓存要等 userData 定下来；存在启动缓存文件里，目录数有上限）：取一次就要起一个完整的 omp（约 600 MB、几秒 CPU，omp 18.13.3），而打开任务、每次敲 `/` 都会来要。目录的输入指纹（studio 版本 + omp 版本 + omp 找命令、skill、扩展、MCP 服务器的那些位置的修改时间与内容摘要，位置清单见 `slashCommandInputs`，取自 `omp://slash-command-internals.md`、`skills.md`、`extension-loading.md`、`marketplace.md`、`mcp-config.md`，omp 18.13.3，没有逐个实测；`input-stamp.ts` 对目录递归列子项并带文件内容摘要，有深度、项数和单文件大小上限）和记下时一样就直接给上次的列表，不起 omp；没记过或指纹变了才现取。空列表不记。测试：`test/slash-command-cache.test.ts`。
+- 失效与刷新：已有 skill / 命令文件的内容修改、`.claude/commands` 等目录里嵌套新增或删除都会改变指纹，下一次主动取列表时重取。扩展运行时注册的命令和 MCP 服务器上 prompt 的增减不改任何文件，`~/.claude.json`（Claude Code 一直在写）也不进指纹：这些走显式刷新 `SlashCommandCache.refresh(dir, fetch)`（绕过缓存现取，成功后更新缓存；失败或空列表不覆盖已有的可用缓存）。同一目录同时来的 list / refresh 共用一个在途请求，只起一次 omp。
 - 推送：池里的进程在 `spawn` 之后同步挂 `onFrame`（`IdleOmp.onSpawn`，不漏握手期间的帧），收到 `available_commands_update` 就记进缓存，按目录找任务，发 `slashCommands` 事件；渲染进程整份替换。用户敲 `/` 时再主动取一次（`refreshSlashCommands`）：输入没变就给缓存，新建了命令、skill 时指纹变了才现取，不用重启。
 - TUI 才有的命令：TSP 任务跑的是 TUI，`/plan` `/vibe` `/loop` `/queue` 等能用，但 rpc-ui 列表只含有 `handle` 的内置命令。`src/shared/omp-tui-commands.ts` 是从 omp 18.12.6 `slash-commands/builtin-*.ts`（只有 `handleTui`、没有 `handle`）整理的表，渲染进程 `slash-commands.ts` 发布列表时合并（`mergeTuiCommands`）。**omp 升级后要重新对一遍。**
 - 守卫（`slash-guard.ts`）：只有这张合并表和 studio 接管的命令里都没有的才提示"没有这个命令"。
@@ -41,6 +41,14 @@
 
 studio 自己持久化（`userData/input-history.json`，按项目，只存文字，条数和单条长度上限见 `shared/input-history.ts`；`main/tasks/input-history-store.ts`，IPC `getInputHistory` / `recordInputHistory`）。↑ 翻看和 Ctrl+R 浮层（`HistorySearch.tsx`）共用 `mergeEntries(会话里的用户消息, 项目历史)`。Ctrl+R 在 studio 输入框里归 studio（React 的 keydown 先 `preventDefault`，`use-forward-omp-keys` 看 `defaultPrevented` 不转发）；焦点在过程区时仍转发给 omp，omp 自己的 `History` 选择器照常。
 
+### secret 粘贴保护（OMP-7，omp 19.8.0）
+
+- `send` / `edit` 直接提交会绕过 omp 的 secret 检测。文本命中凭据候选（`shared/tsp/secret-paste.ts` 的保守超集，只用于选路，不代替检测）时，`TspRunner.#sendWithSecretProtection` 改走 omp 原生粘贴路径：把文字段按顺序括号粘贴进 omp 输入框（带图片时文字段与图片路径交替），等 omp 自己弹出 `omp.overlay.hook-select` 的 secret 确认框。名字 / 仅本会话 / `Not a secret` 都由 omp 确认框处理（TSP `edit` / `action confirm` / `activate plain` 或键盘）；保护后 editor 的 `decor.richAtom` 有 secret 原子，再用 `action submit` 提交；没有候选的普通文本仍走原 `send` / `edit`。
+- `whenBusy=followUp` 的保护路径不走 `/queue <文字>`（omp 19.8.0 的文字队列会丢掉 ephemeral secret），改用 omp 的 follow-up 键（默认 Ctrl+Q）在输入框草稿上排队；实测 secret 占位保留、不复制不丢失。
+- omp 确认框没有原生取消键（Esc = 按普通文字）。studio 在 `SecretPasteBar` 提供 `取消发送`（IPC `cancelSecretPaste`）：主进程把确认框按普通文字收起，清空 omp 输入框不提交，抛出 `secret_cancelled`；渲染进程把整份草稿（文字 / 图片 / 文件 / 大段粘贴）放回输入框，不报错误 toast。失败同理恢复草稿。
+- `drafts.json` 落盘时（`draft-handlers.ts` / `composer-tokens.ts` 的 `persistedText`）把候选片段换成 `[protected secret]`；`input-history.json` 在发送前同步记占位符，omp 确认保护就保持占位，选 `Not a secret` 时经 `replaceInputHistory` 换回原文（普通文字不显示保护标记）；主进程日志脱敏也走同一候选打码。omp 自己的密钥库（`agent.db` / keychain）不在 studio 管理范围。
+- 校验：真实 omp 19.8.0 隔离实测与 Electron e2e 用假凭据、临时 HOME / `PI_CODING_AGENT_DIR` 和本地假 provider 覆盖命名保护、仅本会话、按普通文字、取消恢复、带图片消息与运行中排队；边界见 [tsp-real-omp-probes.md](tsp-real-omp-probes.md) §21.8。
+
 ## 5. omp 输入框回填（通用规则）
 
-studio 的 `send` 从不往 omp 的输入框填字（录制 `queue-command` 里输入框始终为空），所以那里出现的任何文字都是 omp 自己放的：Ctrl+R 选中的历史（`history-select`：选择器关闭时整张 `omp.editor` 卡重新 `add`，带着文字）、Esc 中断时退回的排队消息（`queue-follow-up-esc`，`/queue` 条目也一样）、⌥↑ 取回、回溯预填、`/annotate`、`/plan`。`TspRunner.#syncEditorText` 看到非空文字就 `#takeEditorText`（读出来、发 `edit` 清空、等确认）并发 `composerPrefill` 事件，渲染进程 `appendToDraft`。Esc 取回排队消息和 `#exclusive` 里的界面操作（回溯）自己读自己清，期间 `#editorClaims > 0`，通用规则让开，结束后再检查一次。
+普通 `send` 从不往 omp 的输入框填字（录制 `queue-command` 里输入框始终为空；唯一例外是上面 secret 保护路径有计划地括号粘贴 / 清空），所以那里出现的任何文字都是 omp 自己放的：Ctrl+R 选中的历史（`history-select`：选择器关闭时整张 `omp.editor` 卡重新 `add`，带着文字）、Esc 中断时退回的排队消息（`queue-follow-up-esc`，`/queue` 条目也一样）、⌥↑ 取回、回溯预填、`/annotate`、`/plan`。`TspRunner.#syncEditorText` 看到非空文字就 `#takeEditorText`（读出来、发 `edit` 清空、等确认）并发 `composerPrefill` 事件，渲染进程 `appendToDraft`。Esc 取回排队消息和 `#exclusive` 里的界面操作（回溯）自己读自己清，期间 `#editorClaims > 0`，通用规则让开，结束后再检查一次。

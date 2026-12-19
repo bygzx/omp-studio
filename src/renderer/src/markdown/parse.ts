@@ -2,6 +2,8 @@
 // 纯 TS，不碰 DOM：渲染进程和 vitest（test/markdown.test.ts）共用。
 import { htmlImagePlugin } from "./html-image.ts";
 import { mathPlugin } from "./math.ts";
+import { normalizeDirectives, richBlocksPlugin } from "./directives.ts";
+import { locationPlugin } from "./location.ts";
 import MarkdownIt, { type Env } from "markdown-it";
 
 export type Token = ReturnType<InstanceType<typeof MarkdownIt>["parse"]>[number];
@@ -19,6 +21,8 @@ md.linkify
   .add("mailto:", null);
 md.use(mathPlugin);
 md.use(htmlImagePlugin);
+md.use(richBlocksPlugin);
+md.use(locationPlugin);
 // file: 链接也放行（模型常给 `[报告](file:///C:/…)`，默认规则把它当原文）；只有调用方给了 openFile 时 render.ts 才画成链接。
 // javascript: / vbscript: / 非图片的 data: 仍由默认规则挡掉。
 const defaultValidateLink = md.validateLink;
@@ -97,6 +101,7 @@ function parseFrom(source: string, line: number, offset: number): { blocks: Mark
   const env: Env = {};
   const tokens = md.parse(text, env);
   extractTaskMarkers(tokens);
+  normalizeDirectives(tokens);
   const lines = text.split("\n");
   const blocks: MarkdownBlock[] = [];
   const starts: BlockStart[] = [];
@@ -155,6 +160,7 @@ export function blockTokens(block: MarkdownBlock): Token[] {
   if (block.tokens !== null) return block.tokens;
   const tokens = md.parse(block.src, block.references === undefined ? {} : { references: block.references });
   extractTaskMarkers(tokens);
+  normalizeDirectives(tokens);
   return tokens;
 }
 
@@ -196,7 +202,7 @@ export function parseStreaming(prev: BlockParse | null, source: string): BlockPa
 
 const tableDelimiter = /^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)*\|?\s*$/;
 // `<` 开头：可能是单独一行的 `<img …>`（html-image.ts），写完之前先不显示，免得先出一行标签原文再变成图。
-const ambiguousStart = /^\s{0,3}([|#>*+<-]|\d+[.)]|`{1,3}|~{1,3})/;
+const ambiguousStart = /^\s{0,3}([|#>*+<-]|\d+[.)]|`{1,3}|~{1,3}|:{1,3})/;
 const fenceLine = /^ {0,3}(`{3,}|~{3,})/;
 
 /**

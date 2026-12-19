@@ -5,16 +5,18 @@
 // 有哪个画哪个，一起靠右（不留空位，仓库所有者定，2026-11-11）；选择对话框里是 sm 文字按钮。
 // 设置页填的 API key 存在 omp 的凭据库里，是一条 `type: "api_key"` 的账号：只有 key 账号时"退出"写成"清除 key"。
 // 登录 / 填 key / 选账号都交给 ProviderFlowDialog；这里只直接做"只有一个账号时退出"这个不需要输入的动作。
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { LoginKind } from "../../../../shared/provider-login.ts";
-import type { LoginProvider, LogoutAccount } from "../../../../shared/omp-wire/rpc-wire.generated.ts";
+import type { LoginProvider, LogoutAccount, LogoutResult } from "../../../../shared/omp-wire/rpc-wire.generated.ts";
 import { acceptsApiKey, type ProviderKeyEnv } from "../../../../shared/provider-keys.ts";
 import { accountSummary } from "../../../../shared/ui/provider-list.ts";
 import { useT } from "../../i18n/use-t.ts";
 import { KeyIcon, SignIn, SignOut, UserPlus } from "../../icons.tsx";
 import { Badge, Button, IconButton, ListRow } from "../../ui/controls.tsx";
+import { Dialog } from "../../ui/Dialog.tsx";
 import { reportError } from "../../ui/errors.ts";
 import type { FlowAction } from "./ProviderFlowDialog.tsx";
+import { LogoutResultBody, externalLink, logoutWarnings, type LogoutOutcome } from "./ProviderPanels.tsx";
 import { ProviderLogo } from "./ProviderLogo.tsx";
 import { useAsyncAction } from "./use-async-action.ts";
 
@@ -43,6 +45,8 @@ export function ProviderRow({
 }: ProviderRowProps) {
   const t = useT();
   const { busy, run } = useAsyncAction((error) => reportError(t, error));
+  const [outcome, setOutcome] = useState<LogoutOutcome | null>(null);
+  const [outcomeOpen, setOutcomeOpen] = useState(false);
 
   const signedIn = provider.authenticated && accounts.length > 0;
   const hasKey = accounts.some((account) => account.type === "api_key");
@@ -70,18 +74,33 @@ export function ProviderRow({
 
   const withKey = acceptsApiKey(provider.id);
   const keyLabel = hasKey ? t("login.apiKey.replace") : t("login.apiKey.set");
+  const single = accounts.length === 1 ? accounts[0] : undefined;
+  const connection = single?.connection;
+  const manage = connection?.manage;
+  const manageUrl = manage === undefined ? null : externalLink(manage.url);
   const signOut = () =>
-    accounts.length === 1 && accounts[0]
+    single !== undefined
       ? void run(async () => {
-          await window.studio.logout(provider.id, accounts[0]?.credentialId ?? 0);
-          onChanged();
+          const result: LogoutResult = await window.studio.logout(provider.id, single.credentialId);
+          const warnings = logoutWarnings(result);
+          if (warnings === null) {
+            onChanged();
+            return;
+          }
+          // 带警告时先弹结果：马上刷新列表可能让 provider 不再出现在"已连接"里，把这条卡片和结果对话框一起卸掉。
+          setOutcome({
+            providerName: provider.name,
+            ...warnings,
+            ...(connection !== undefined && { connection }),
+          });
+          setOutcomeOpen(true);
         })
       : onFlow(provider, "accounts");
   // 登录 / 退出：有账号时退出（只有 key 账号时是清除 key）；没账号时按登录方式登录（多步登录在应用内起一个临时的 omp，TerminalLoginBody）。
   const account: { label: string; testId: string; disabled: boolean; signIn: boolean; onClick(): void } | null =
     signedIn
       ? {
-          label: hasOauth ? t("login.signOut") : t("login.apiKey.remove"),
+          label: connection?.disconnectLabel ?? (hasOauth ? t("login.signOut") : t("login.apiKey.remove")),
           testId: `provider-signout-${provider.id}`,
           disabled: busy,
           signIn: false,
@@ -110,6 +129,17 @@ export function ProviderRow({
   if (card) {
     actions = (
       <>
+        {manage !== undefined && manageUrl !== null && (
+          <Button
+            size="sm"
+            variant="quiet"
+            disabled={busy}
+            onClick={() => void window.studio.openExternal(manageUrl).catch((error: unknown) => reportError(t, error))}
+            testId={`provider-manage-${provider.id}`}
+          >
+            {manage.label}
+          </Button>
+        )}
         {addAccount !== null && (
           <IconButton
             label={t("login.addAccount")}
@@ -145,6 +175,17 @@ export function ProviderRow({
   } else {
     actions = (
       <>
+        {manage !== undefined && manageUrl !== null && (
+          <Button
+            size="sm"
+            variant="quiet"
+            disabled={busy}
+            onClick={() => void window.studio.openExternal(manageUrl).catch((error: unknown) => reportError(t, error))}
+            testId={`provider-manage-${provider.id}`}
+          >
+            {manage.label}
+          </Button>
+        )}
         {withKey && (
           <Button
             size="sm"
@@ -164,13 +205,34 @@ export function ProviderRow({
     );
   }
   return (
-    <ListRow
-      testId={`provider-${provider.id}`}
-      icon={<ProviderLogo id={provider.id} name={provider.name} />}
-      title={name}
-      badges={badge === null ? undefined : <Badge tone={badge.tone}>{badge.text}</Badge>}
-      meta={meta === "" ? undefined : meta}
-      actions={actions}
-    />
+    <>
+      <ListRow
+        testId={`provider-${provider.id}`}
+        icon={<ProviderLogo id={provider.id} name={provider.name} />}
+        title={name}
+        badges={badge === null ? undefined : <Badge tone={badge.tone}>{badge.text}</Badge>}
+        meta={meta === "" ? undefined : meta}
+        actions={actions}
+      />
+      {outcome !== null && (
+        <Dialog
+          open={outcomeOpen}
+          onClose={() => setOutcomeOpen(false)}
+          onExited={() => {
+            setOutcome(null);
+            onChanged();
+          }}
+          title={provider.name}
+          testId={`provider-logout-result-${provider.id}`}
+          footer={
+            <Button onClick={() => setOutcomeOpen(false)} testId="provider-logout-result-close">
+              {t("common.close")}
+            </Button>
+          }
+        >
+          <LogoutResultBody {...outcome} />
+        </Dialog>
+      )}
+    </>
   );
 }

@@ -75,6 +75,21 @@ describe("deriveTaskStatus：omp 18.12.3 的录制逐帧", () => {
     expect(steps.find((step) => step.t > approvedAt)?.status).toBe("running");
   });
 
+  it("approval-19-8：omp.approval 卡是审批门，批准后回到 running，最后 idle", () => {
+    const { steps } = replay("approval-19-8");
+    expectSegments(steps, [
+      [0, "idle"],
+      [4, "running"],
+      [7, "needs_you"],
+      [8, "running"],
+      [11, "idle"],
+    ]);
+    expect(steps[7]?.ask).toEqual({ title: "bash", approval: true });
+    // 审批时 omp.working 行还在：任务没有结束。
+    expect(steps[7]?.working).toBe(true);
+    expect(steps[8]?.ask).toBeNull();
+  });
+
   it("picker、slash：选择器、斜杠菜单、设置面板（另一个 screen surface）都不是在跑也不是在等", () => {
     for (const name of ["picker", "slash"])
       expect(new Set(replay(name).steps.map((step) => step.status))).toEqual(new Set(["idle"]));

@@ -64,6 +64,12 @@
   color: var(--text-3);
   white-space: nowrap;
 }
+/* 恢复草稿时主进程核对出的外部文件状态：缺失 / 变化 / 不可访问。 */
+.attachment-status {
+  font-size: var(--fs-2xs);
+  color: var(--st-error);
+  white-space: nowrap;
+}
 /* 卡片右上角的 ✕：压在卡片边上的小图标键（20 高 = Badge 一档，--radius-control，1px --border + --shadow-xs 浮起）；
    悬停 --text + 叠一层 --bg-hover（底色保持不透明，不透出下面的卡片）。键盘焦点走全局 :focus-visible。 */
 .attachment-remove {

@@ -8,6 +8,10 @@ import {
   emptySessionToggles,
   freshToasts,
   listModelPresets,
+  modelPresetOptionName,
+  modelPresetOptionValue,
+  modelPresetSelection,
+  NO_MODEL_PRESET,
   parseToggleToast,
   presetNameUsable,
   presetRefUsable,
@@ -189,5 +193,34 @@ describe("模型预设（配置项 modelPresets）", () => {
     expect(presetRefUsable("a  b")).toBe(false);
     expect(presetRefUsable(" a")).toBe(false);
     expect(presetRefUsable("a\tb")).toBe(false);
+  });
+
+  it("当前默认预设状态：存在的预设、无预设（已 clear）、指向缺失的预设", () => {
+    const presets = listModelPresets({
+      deep: { modelRoles: { default: "anthropic/claude-opus:high" } },
+      cheap: { modelRoles: { default: "deepseek/deepseek-v4-flash" } },
+    });
+    expect(modelPresetSelection("deep", presets)).toEqual({
+      current: "deep",
+      missing: null,
+      value: modelPresetOptionValue("deep"),
+    });
+    expect(modelPresetSelection(undefined, presets)).toEqual({
+      current: null,
+      missing: null,
+      value: NO_MODEL_PRESET,
+    });
+    expect(modelPresetSelection("", presets)).toEqual({
+      current: null,
+      missing: null,
+      value: NO_MODEL_PRESET,
+    });
+    expect(modelPresetSelection("gone", presets)).toEqual({
+      current: null,
+      missing: "gone",
+      value: modelPresetOptionValue("gone"),
+    });
+    expect(modelPresetOptionName(modelPresetOptionValue("my preset"))).toBe("my preset");
+    expect(modelPresetOptionName(NO_MODEL_PRESET)).toBeNull();
   });
 });

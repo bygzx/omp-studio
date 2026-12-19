@@ -65,6 +65,22 @@ describe("composer 状态：omp 18.12.3 的录制逐帧", () => {
     expect(picker?.current).toEqual(["deepseek/deepseek-v4-flash"]);
   });
 
+  it("compactThinkingLevel=true（默认，approval-19-8）：从模型条里的 omp.composer.model.effort 读当前档位和可选档位", () => {
+    const steps = replay("approval-19-8");
+    const shown = steps.find((step) => step.info?.effort === "high" && step.targets?.effort !== null);
+    expect(shown?.info?.effort).toBe("high");
+    expect(shown?.info?.effortLevels).toEqual(["off", "auto", "low", "high"]);
+    expect(shown?.targets?.effort).toMatch(/model\/effort$/);
+  });
+
+  it("compactThinkingLevel=false（modes-19-8）：从 omp.composer.effort 行读 persistent、可选档位和 thinking.cycle 目标", () => {
+    const steps = replay("modes-19-8");
+    const shown = steps.find((step) => step.info?.effort === "persistent");
+    expect(shown?.info?.effort).toBe("persistent");
+    expect(shown?.info?.effortLevels).toEqual(["off", "auto", "low", "medium", "high", "xhigh", "max", "persistent"]);
+    expect(shown?.targets?.effort).toBe("dock/composer/composer/bar/effort");
+  });
+
   it("状态 toast 的文字能读出来", () => {
     const toasts = replay("task").flatMap((step) => step.toasts);
     expect(toasts.some((text) => text.startsWith("xdev:"))).toBe(true);

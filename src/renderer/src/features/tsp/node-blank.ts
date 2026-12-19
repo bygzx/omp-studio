@@ -1,10 +1,11 @@
 // 哪些节点不画元素、哪些 col / row 因此没有可显示的内容（渲染时判断，取代原来 tsp.css 里的 `:has()` / `:empty` 规则）。
 // 判断只看这个容器的子节点和孙节点的记录（O(子节点数)），不递归整棵树：孙节点只用来判断子 col / row 是不是空的。
-import type { DocNode } from "../../../../shared/tsp/document.ts";
+import type { DocNode, DocSurface } from "../../../../shared/tsp/document.ts";
 import { ASK_BUTTON_ROLE } from "../../../../shared/tsp/ask-gate.ts";
 import { ERROR_BANNER_ROLE, isOmpErrorDuplicate } from "../../../../shared/tsp/error-turn.ts";
 import { isBtwHiddenNode } from "../../../../shared/tsp/btw.ts";
 import { isApprovalDuplicateButton } from "../../../../shared/tsp/gate.ts";
+import { isHiddenDockJob } from "../../../../shared/tsp/jobs.ts";
 import { TODO_HUD_ROLE } from "../../../../shared/tsp/todos.ts";
 import { HIDDEN_HUD_ROLES } from "../../../../shared/tsp/working.ts";
 
@@ -23,17 +24,20 @@ export const RECAP_ROLE = "omp.recap";
 // omp 的旁路提问弹窗和便签（role omp.overlay.btwHistory、omp 19 起 main 里的 omp.btw.note*，isBtwHiddenNode）也不画：旁路提问是 studio 的 BtwPanel（features/btw），数据同源（shared/tsp/btw.ts）。
 // 审批卡底栏的 Deny / Approve 按钮（isApprovalDuplicateButton）不画：和选项列表重复；批准键 Ctrl+Enter 在输入框占位符里说明。
 
-/** 只看记录就知道 studio 不画的节点（TspNode 直接返回 null）。 */
-export function neverDrawn(node: DocNode): boolean {
+/** 只看记录和所在 surface 就知道 studio 不画的节点（TspNode 直接返回 null）。 */
+export function neverDrawn(node: DocNode, surface: DocSurface | null): boolean {
   const role = node.p["role"];
   if (role === OMP_COMPOSER_ROLE || role === OMP_WELCOME_ROLE || role === TODO_HUD_ROLE) return true;
   if (typeof role === "string" && HIDDEN_HUD_ROLES.has(role)) return true;
-  return isBtwHiddenNode(node) || isOmpErrorDuplicate(node, false) || isApprovalDuplicateButton(node);
+  // 19.8 dock 的逐作业行（omp.hud.jobs > omp.hud.job，动作 jobs.open=<id>）和 studio 药丸重复：不画；缩略终端行（console.*）保留。
+  if (isHiddenDockJob(node)) return true;
+  return isBtwHiddenNode(node) || isOmpErrorDuplicate(node, false) || isApprovalDuplicateButton(node, surface);
 }
 
 /** 画不画还要看对话整体的两个节点：错误横幅（有没有收尾的错误卡）和回顾行（是不是最新的一条）；用到时才读。 */
 export interface DrawEnv {
   peek: (id: string) => DocNode | null;
+  readonly surface: DocSurface | null;
   readonly hasErrorCard: boolean;
   readonly latestRecap: string | undefined;
 }
@@ -46,7 +50,7 @@ export function dependsOnRoles(node: DocNode | null): boolean {
 
 /** 这个节点会不会画出 DOM 元素（对应 TspNode / RecapRow / ErrorBanner 里返回 null 的几处）。 */
 function draws(node: DocNode, env: DrawEnv): boolean {
-  if (neverDrawn(node)) return false;
+  if (neverDrawn(node, env.surface)) return false;
   if (node.p["role"] === ERROR_BANNER_ROLE && isOmpErrorDuplicate(node, env.hasErrorCard)) return false;
   if (node.k === "row" && node.p["role"] === RECAP_ROLE && env.latestRecap !== node.id) return false;
   return true;

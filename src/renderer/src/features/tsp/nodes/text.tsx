@@ -6,6 +6,7 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   type CSSProperties,
   type ReactNode,
 } from "react";
@@ -20,6 +21,8 @@ import { parseAnsi, parseAnsiStream, type AnsiParse, type AnsiRun } from "../ans
 import { Clamp } from "../Clamp.tsx";
 import {
   changedRange,
+  diffLayout,
+  diffLineExtents,
   hunksFromProps,
   parseDiff,
   splitRows,
@@ -32,8 +35,10 @@ import { useFoldState } from "../fold-context.ts";
 import { TspIcon } from "../icons.tsx";
 import { nodeDomProps } from "../node-dom.ts";
 import type { NodeProps } from "../node-props.ts";
-import { plainText, cleanGlyphs, spansHaveLink, TspSpans } from "../spans.tsx";
-import { mdMarks } from "../span-tokens.ts";
+import { plainText, spansHaveLink, TspSpans } from "../spans.tsx";
+import { prepareMdText } from "../span-tokens.ts";
+import { TspMark } from "../rich-mark.tsx";
+import type { TextMark } from "../../../markdown/marks.ts";
 import { asArray, previewToLines } from "../props-util.ts";
 import { codeLineNumbers, codeRows } from "../../../../../shared/tsp/code-rows.ts";
 import { isRecord } from "../../../../../shared/type-guards.ts";
@@ -118,16 +123,27 @@ export function Text(props: NodeProps) {
 
 export function Md(props: NodeProps) {
   const p = props.node.p;
-  const text = typeof p.text === "string" ? cleanGlyphs(p.text) : "";
-  const marks = useMemo(() => mdMarks(p.marks), [p.marks]);
+  const raw = typeof p.text === "string" ? p.text : "";
+  const prepared = useMemo(() => prepareMdText(raw, p.marks), [raw, p.marks]);
   const { taskId } = props.ctx;
+  const renderMark = useCallback(
+    (text: string, mark: TextMark) => <TspMark text={text} mark={mark} nodeId={props.node.id} ctx={props.ctx} />,
+    [props.node.id, props.ctx],
+  );
   // 文件链接（`file://`、相对路径）和工具卡上的路径一样在右侧预览打开；终端版 omp 也只把这两种画成可点的链接。
   // 本地图片（`![alt](路径)`）任务目录里的经主进程读出来直接显示（终端版 omp 只印说明文字），读不到的显示成文件链接。
   const openFile = useCallback((href: string) => openHref(href, { taskId }), [taskId]);
   const loadImage = useCallback((href: string) => loadImageHref(href, { taskId }), [taskId]);
   return (
     <div {...nodeDomProps(props, "tsp-md")}>
-      <Markdown source={text} streaming={p.stream === true} marks={marks} openFile={openFile} loadImage={loadImage} />
+      <Markdown
+        source={prepared.source}
+        streaming={p.stream === true}
+        marks={prepared.marks}
+        renderMark={renderMark}
+        openFile={openFile}
+        loadImage={loadImage}
+      />
     </div>
   );
 }
@@ -389,24 +405,61 @@ function DiffHunk({ hunk, split, lang }: { hunk: DiffHunkRows; split: boolean; l
   );
 }
 
+/** diff 容器当前的等宽列数：量宽度和 --tsp-cw，ResizeObserver 回调在排版之后，不在挂载时强制排版。 */
+function useDiffWidthChars(ref: { readonly current: HTMLDivElement | null }): number {
+  const [cols, setCols] = useState(0);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return undefined;
+    const measure = (): void => {
+      const cw = Number.parseFloat(getComputedStyle(el).getPropertyValue("--tsp-cw")) || 8;
+      const next = Math.floor(el.clientWidth / cw);
+      setCols((current) => (current === next ? current : next));
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [ref]);
+  return cols;
+}
+
 export function Diff(props: NodeProps) {
   const p = props.node.p;
+  const stream = p.stream === true;
   const hunks: DiffHunkRows[] = useMemo(() => {
     if (Array.isArray(p.hunks)) return hunksFromProps(p.hunks as TspDiffHunk[]);
-    return typeof p.text === "string" ? parseDiff(p.text) : [];
-  }, [p.hunks, p.text]);
-  const split = p.mode === "split";
+    return typeof p.text === "string" ? parseDiff(p.text, { stream }) : [];
+  }, [p.hunks, p.text, stream]);
+  const root = useRef<HTMLDivElement>(null);
+  const widthChars = useDiffWidthChars(root);
+  const extents = useMemo(() => diffLineExtents(hunks), [hunks]);
   const empty = hunks.length === 0;
   const lang = codeLanguage(p);
   const last = hunks.reduce(
     (max, hunk) => Math.max(max, hunk.oldStart + hunk.oldCount - 1, hunk.newStart + hunk.newCount - 1),
     0,
   );
+  const gutter = Math.max(3, String(last).length);
+  const maxLine = Math.max(extents.maxOld, extents.maxNew);
+  const { split, nowrap } = diffLayout({
+    mode: p.mode,
+    stream,
+    wrap: p.wrap,
+    widthChars,
+    maxLineChars: maxLine,
+    gutterChars: gutter,
+  });
+  const classes = [split && "split", nowrap && "nowrap"].filter((c): c is string => typeof c === "string").join(" ");
   return (
     <div
+      ref={root}
       {...nodeDomProps(props, "tsp-diff", {
-        className: split ? "split" : undefined,
-        style: { "--tsp-dgw": `${Math.max(3, String(last).length)}ch` } as CSSProperties,
+        className: classes === "" ? undefined : classes,
+        style: {
+          "--tsp-dgw": `${gutter}ch`,
+          // 分栏且不折行时两列等宽，至少放下最宽的一侧；整块 diff 共用一个横向滚动区（行和两侧一起滚）。
+          "--tsp-diff-col": `${Math.max(gutter + 2 + maxLine, 10)}ch`,
+        } as CSSProperties,
       })}
     >
       {empty ? (

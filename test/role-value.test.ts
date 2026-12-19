@@ -15,6 +15,13 @@ describe("splitRoleValue", () => {
     });
   });
 
+  it("persistent 后缀也认", () => {
+    expect(splitRoleValue("anthropic/claude-opus-5-5:persistent")).toEqual({
+      selector: "anthropic/claude-opus-5-5",
+      level: "persistent",
+    });
+  });
+
   it("模型 id 自己带冒号：最后一个冒号后不是档位就不拆", () => {
     expect(splitRoleValue("openrouter/meta/llama:free")).toEqual({
       selector: "openrouter/meta/llama:free",
@@ -39,7 +46,7 @@ describe("splitRoleValue", () => {
 
 describe("joinRoleValue", () => {
   it("拼接和拆解互逆", () => {
-    for (const value of ["a/b", "a/b:max", "a/b:c:off", "@plan"]) {
+    for (const value of ["a/b", "a/b:max", "a/b:persistent", "a/b:c:off", "@plan"]) {
       const { selector, level } = splitRoleValue(value);
       expect(joinRoleValue(selector, level)).toBe(value);
     }
@@ -70,10 +77,12 @@ describe("keepRoleLevel", () => {
     expect(keepRoleLevel("x/y:high", model({}))).toBe("high");
     // omp 的角色选择器接受 `:auto`（settings.md modelRoles），支持思考的模型都保留它。
     expect(keepRoleLevel("x/y:auto", model({}))).toBe("auto");
+    expect(keepRoleLevel("x/y:persistent", model({ thinkingEfforts: ["low", "persistent"] }))).toBe("persistent");
   });
 
   it("新模型不支持这一档、不支持思考、原本没有档位或没有值：去掉", () => {
     expect(keepRoleLevel("x/y:xhigh", model({}))).toBeNull();
+    expect(keepRoleLevel("x/y:persistent", model({}))).toBeNull();
     expect(keepRoleLevel("x/y:high", model({ reasoning: false }))).toBeNull();
     expect(keepRoleLevel("x/y", model({}))).toBeNull();
     expect(keepRoleLevel(null, model({}))).toBeNull();

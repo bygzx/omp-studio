@@ -1,18 +1,21 @@
-// `@` 文件引用的补全数据：列出任务目录（或新任务草稿的项目目录）里的文件，只返回相对路径。
-// 优先 `git ls-files -co --exclude-standard`（尊重 .gitignore），不是仓库或 git 不可用时退回有界的目录遍历。
-import { readdir } from "node:fs/promises";
+// `@` 文件引用的补全数据：列出任务目录（或新任务草稿的项目目录）里的文件和目录，只返回相对路径（目录以结尾 `/` 表示）。
+// 裸查询和 `@目录/` 直接读一层磁盘；其余查询优先 `git ls-files -co --exclude-standard`（尊重 .gitignore），
+// 不是仓库或 git 不可用时退回有界的目录遍历，并从文件路径推出目录。
+import { readdir, realpath } from "node:fs/promises";
 import path from "node:path";
 import { gitRaw } from "../git/exec.ts";
+import { resolveInsideReal } from "../ipc/task-file-path.ts";
 
 /** 每个目录最多缓存这么多条路径；再多的文件靠输入更长的查询词也找不到（有意的上限）。 */
-export const MAX_INDEXED_FILES = 10_000;
+export const MAX_INDEXED_FILES = 100_000;
 /** 一次最多返回给界面的条数。 */
 export const MAX_RESULTS = 20;
 const MAX_QUERY_CHARS = 256;
-const MAX_WALK_DIRS = 5_000;
+const MAX_WALK_DIRS = 20_000;
 const CACHE_TTL_MS = 10_000;
 const MAX_CACHED_DIRS = 8;
 const SKIPPED_DIRS = new Set(["node_modules", ".git"]);
+const collator = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 
 /**
  * 查询词的形状校验：渲染进程传来的不可信。查询词只用来匹配相对路径，但它是用户在 `@` 后面敲的路径，
@@ -29,7 +32,7 @@ export function parseFileQuery(value: unknown): string {
   return query;
 }
 
-/** 缓存里的一条路径：小写形式、文件名起点和层级在建索引时算一次，查询时不再重复算。 */
+/** 缓存里的一条路径（目录以结尾 `/` 表示）：小写形式、文件名起点和层级在建索引时算一次，查询时不再重复算。 */
 export interface IndexedFile {
   path: string;
   lower: string;
@@ -37,13 +40,38 @@ export interface IndexedFile {
   depth: number;
 }
 
+function indexPath(file: string): IndexedFile {
+  // 目录的结尾 `/` 不算一层，文件名起点也不能落在它后面。
+  const segments = file.endsWith("/") ? file.slice(0, -1) : file;
+  let depth = 1;
+  for (let i = segments.indexOf("/"); i !== -1; i = segments.indexOf("/", i + 1)) depth += 1;
+  return {
+    path: file,
+    lower: file.toLowerCase(),
+    baseStart: segments.toLowerCase().lastIndexOf("/") + 1,
+    depth,
+  };
+}
+
+/** 只给文件建索引（链接解析用）。 */
 export function indexFiles(files: readonly string[]): IndexedFile[] {
-  return files.map((file) => {
-    const lower = file.toLowerCase();
-    let depth = 1;
-    for (let i = file.indexOf("/"); i !== -1; i = file.indexOf("/", i + 1)) depth += 1;
-    return { path: file, lower, baseStart: lower.lastIndexOf("/") + 1, depth };
-  });
+  return files.map(indexPath);
+}
+
+/** 文件 + 从文件路径推出的目录：目录以结尾 `/` 表示，同一个目录只留一条。 */
+export function indexEntries(files: readonly string[]): IndexedFile[] {
+  const entries = indexFiles(files);
+  const seen = new Set(entries.map((entry) => entry.lower));
+  for (const file of files) {
+    for (let at = file.indexOf("/"); at !== -1; at = file.indexOf("/", at + 1)) {
+      const dir = `${file.slice(0, at)}/`;
+      const lower = dir.toLowerCase();
+      if (seen.has(lower)) continue;
+      seen.add(lower);
+      entries.push(indexPath(dir));
+    }
+  }
+  return entries;
 }
 
 /** 越靠前越好；null = 不匹配。 */
@@ -120,7 +148,7 @@ export function matchPathSuffix(
     const hits = new Set(
       roots.flatMap(({ root, files }) =>
         files
-          .filter((file) => file.lower === suffix || file.lower.endsWith(`/${suffix}`))
+          .filter((file) => !file.path.endsWith("/") && (file.lower === suffix || file.lower.endsWith(`/${suffix}`)))
           .map((file) => path.join(root, file.path)),
       ),
     );
@@ -129,9 +157,9 @@ export function matchPathSuffix(
   return null;
 }
 
-/** 路径里有空白的不收：`@a b.ts` 会在空格处断开，补全出来的引用是错的。 */
+/** 路径里有引号或换行/制表符的不收：`@"…"` 引用表达不了它们。普通空格可以，插入时加引号。 */
 function usable(file: string): boolean {
-  return file !== "" && !/\s/.test(file);
+  return file !== "" && !file.includes('"') && !/[\t\r\n\0]/.test(file);
 }
 
 async function gitFiles(cwd: string, cap: number): Promise<string[] | null> {
@@ -177,9 +205,48 @@ export async function walkFiles(root: string, cap = MAX_INDEXED_FILES): Promise<
   return files;
 }
 
+/**
+ * 裸 `@` 和 `@目录/` 直接读一层磁盘，和 omp 一样目录在前、只藏 `.git`：`node_modules` 这类被 .gitignore 忽略的目录也列出来，
+ * 因为用户可以继续往下走，只在索引搜索里按 .gitignore 排除。只收名字不带空白、不是符号链接的条目。
+ */
+async function listProjectDirectory(root: string, dir: string, limit = MAX_RESULTS): Promise<string[]> {
+  dir = dir.replace(/\/+$/, "");
+  let absolute: string;
+  try {
+    absolute = dir === "" ? await realpath(root) : await resolveInsideReal(root, dir);
+  } catch {
+    return [];
+  }
+  const dirents = await readdir(absolute, { withFileTypes: true }).catch(() => null);
+  if (!dirents) return [];
+  const entries: { path: string; directory: boolean; name: string }[] = [];
+  for (const entry of dirents) {
+    if (entry.name === ".git" || entry.isSymbolicLink()) continue;
+    const directory = entry.isDirectory();
+    if (!directory && !entry.isFile()) continue;
+    const relative = dir === "" ? entry.name : `${dir}/${entry.name}`;
+    if (!usable(relative)) continue;
+    entries.push({ path: directory ? `${relative}/` : relative, directory, name: entry.name });
+  }
+  entries.sort((a, b) => Number(b.directory) - Number(a.directory) || collator.compare(a.name, b.name));
+  return entries.slice(0, limit).map((entry) => entry.path);
+}
+
+function normalizedQuery(query: string): string {
+  let normalized = query.replaceAll("\\", "/");
+  while (normalized.startsWith("./")) normalized = normalized.slice(2);
+  return normalized;
+}
+
+interface CachedIndex {
+  at: number;
+  files: Promise<IndexedFile[]>;
+  entries: Promise<IndexedFile[]>;
+}
+
 /** 按目录缓存索引几秒钟：连续敲 `@` 后面的字符不会反复跑 git。 */
 export class ProjectFileIndex {
-  readonly #cache = new Map<string, { at: number; files: Promise<IndexedFile[]> }>();
+  readonly #cache = new Map<string, CachedIndex>();
   readonly #now: () => number;
   readonly #load: (cwd: string, cap: number) => Promise<string[]>;
 
@@ -192,24 +259,41 @@ export class ProjectFileIndex {
     this.#now = now;
   }
 
-  list(cwd: string): Promise<IndexedFile[]> {
+  #cached(cwd: string): CachedIndex {
     const hit = this.#cache.get(cwd);
-    if (hit && this.#now() - hit.at < CACHE_TTL_MS) return hit.files;
-    const files = this.#load(cwd, MAX_INDEXED_FILES).then((all) => indexFiles(all.slice(0, MAX_INDEXED_FILES)));
+    if (hit && this.#now() - hit.at < CACHE_TTL_MS) return hit;
+    const paths = this.#load(cwd, MAX_INDEXED_FILES).then((all) => all.slice(0, MAX_INDEXED_FILES));
+    const record: CachedIndex = {
+      at: this.#now(),
+      files: paths.then(indexFiles),
+      entries: paths.then(indexEntries),
+    };
+    const forget = () => {
+      if (this.#cache.get(cwd) === record) this.#cache.delete(cwd);
+    };
+    record.files.catch(forget);
+    record.entries.catch(forget);
     this.#cache.delete(cwd);
-    this.#cache.set(cwd, { at: this.#now(), files });
-    files.catch(() => {
-      if (this.#cache.get(cwd)?.files === files) this.#cache.delete(cwd);
-    });
+    this.#cache.set(cwd, record);
     while (this.#cache.size > MAX_CACHED_DIRS) {
       const oldest = this.#cache.keys().next();
       if (oldest.done) break;
       this.#cache.delete(oldest.value);
     }
-    return files;
+    return record;
+  }
+
+  list(cwd: string): Promise<IndexedFile[]> {
+    return this.#cached(cwd).files;
   }
 
   async search(cwd: string, query: string): Promise<string[]> {
-    return matchProjectFiles(await this.list(cwd), query);
+    const q = normalizedQuery(query);
+    // 裸查询和以 `/` 结尾的查询列一层目录；目录不存在时再按整条路径在索引里找（`@嵌套目录/`）。
+    if (q === "" || q.endsWith("/")) {
+      const listed = await listProjectDirectory(cwd, q);
+      if (q === "" || listed.length > 0) return listed;
+    }
+    return matchProjectFiles(await this.#cached(cwd).entries, q);
   }
 }

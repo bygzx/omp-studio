@@ -85,6 +85,18 @@ const ALLOW: { id: string; file: string; text: string; reason: string }[] = [
     text: "export function parseSessionEntries",
     reason: "整段文本喂 SessionEntriesAccumulator，和 readSessionEntries 增量读文件同一套规则；测试用它从夹具建树",
   },
+  {
+    id: "dead-export",
+    file: "src/renderer/src/features/composer/composer-tokens.ts",
+    text: "export function persistedText",
+    reason: "草稿落盘文字（粘贴换原文、超长退回占位符、凭据脱敏）的纯函数；测试直接验证落盘边界和 secret 不落盘",
+  },
+  {
+    id: "dead-export",
+    file: "src/renderer/src/features/composer/composer-tokens.ts",
+    text: "export function toPersistedDraft",
+    reason: "草稿 → 持久化结构的纯函数；测试直接验证落盘恢复往返和切换任务隔离",
+  },
 ];
 
 const CODE = /\.(ts|tsx|mts|mjs|js|cjs)$/;

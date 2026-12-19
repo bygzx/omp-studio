@@ -18,7 +18,7 @@ async function knownProject(projectId: unknown): Promise<string> {
   return id;
 }
 
-export const inputHistoryHandlers: HandlerGroup<"getInputHistory" | "recordInputHistory"> = {
+export const inputHistoryHandlers: HandlerGroup<"getInputHistory" | "recordInputHistory" | "replaceInputHistory"> = {
   async getInputHistory(projectId) {
     return historyStore().get(await knownProject(projectId));
   },
@@ -26,5 +26,12 @@ export const inputHistoryHandlers: HandlerGroup<"getInputHistory" | "recordInput
   async recordInputHistory(projectId, text) {
     const value = parseString(text, "text", MAX_HISTORY_CHARS);
     await historyStore().record(await knownProject(projectId), value);
+  },
+
+  async replaceInputHistory(projectId, from, to) {
+    const project = await knownProject(projectId);
+    const before = parseString(from, "from", MAX_HISTORY_CHARS);
+    const after = parseString(to, "to", MAX_HISTORY_CHARS, { allowEmpty: true });
+    await historyStore().replace(project, before, after);
   },
 };

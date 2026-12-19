@@ -19,9 +19,10 @@ describe("resolveIconName（别名链）", () => {
   it("别名指向别名时跟到底", () => {
     for (const name of ["handoff", "extension", "voice", "mic"]) expect(resolveIconName(name), name).not.toBeNull();
   });
-  it("ghost、omp 有画法", () => {
+  it("ghost、omp、precise 有画法", () => {
     expect(resolveIconName("ghost")).toBe("ghost");
     expect(resolveIconName("omp")).toBe("omp");
+    expect(resolveIconName("precise")).toBe("precise");
   });
   it("前缀去掉，未知名字不画", () => {
     expect(resolveIconName("status.ghost")).toBe("ghost");

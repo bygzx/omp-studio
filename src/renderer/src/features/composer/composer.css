@@ -645,6 +645,15 @@ button.usage-context:hover,
   gap: var(--space-2);
   margin-left: auto;
 }
+.ctx-handoff-result {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.ctx-handoff-path {
+  color: var(--text);
+  word-break: break-all;
+}
 
 /* 按模型的用量明细 */
 .mb-title {
@@ -1647,26 +1656,49 @@ button.usage-context:hover,
 
 /* 悬停后台作业那一段时的作业卡片（StatusPills 的 JobsCard，代替悬停提示）：挂在 body 上，位置由 JobsCard 写（right / bottom），
    层级同悬停提示，盖得住开着的 omp 弹窗；只是看，不接指针；每个作业一块（JobsCard 只在有运行中作业时渲染）。
-   卡片里不再铺底、不画分隔线：块之间靠 --space-3 的留白分开，块内靠字号和字色分层——作业名 --fs-base 正文色，
-   类型 / id / 进度数字 / omp 的说明行 --fs-xs --text-3；进度条用中性色，不用强调色（2026-11-14 所有者批准的界面体检方案）。 */
+   2026-12-18 显示精修（doc-2 切片 2）：每块 --bg-tool 底 + --radius-lg + 10px 内边距，左侧 30×30 类型图标块
+   （--bg-raised + 1px 内描边；bash / eval / task / 未知各一个图标，复用 icons.tsx）；作业名 --fs-base --fw-strong，
+   类型 18px 描边胶囊（透明底），id 等宽；进度条中性色，说明行 --fs-xs --text-3。标题去掉分隔线，靠留白分层。 */
 .ui-popover.jobs-card {
   position: fixed;
   left: auto;
   z-index: var(--z-tooltip);
   width: 320px;
-  gap: var(--space-3);
+  gap: var(--space-2);
   padding: var(--space-3);
   pointer-events: none;
 }
 .jobs-card > .ui-pop-title {
-  padding-bottom: var(--space-2);
-  border-bottom: 1px solid var(--border-subtle);
+  padding: 0 var(--space-0-5) var(--space-1);
   font-size: var(--fs-xs);
   font-weight: var(--fw-medium);
+  letter-spacing: var(--ls-label);
   color: var(--text-2);
 }
 .jobs-card-tile {
   display: flex;
+  gap: var(--space-2-5);
+  align-items: flex-start;
+  min-width: 0;
+  padding: var(--space-2-5);
+  border-radius: var(--radius-lg);
+  background: var(--bg-tool);
+}
+.jobs-card-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-raised);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+  color: var(--text-2);
+}
+.jobs-card-main {
+  display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: var(--space-1);
   min-width: 0;
@@ -1677,24 +1709,17 @@ button.usage-context:hover,
   align-items: center;
   min-width: 0;
 }
-.jobs-card-head::before {
-  content: "";
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: var(--radius-pill);
-  background: var(--accent);
-}
 .jobs-card-name {
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
-  font-size: var(--fs-sm);
+  font-size: var(--fs-base);
+  font-weight: var(--fw-strong);
   color: var(--text);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* 类型（bash / eval / task，omp 的叫法原样写）做微缩徽标；id、进度数字用等宽辅助字 */
+/* 类型（bash / eval / task，omp 的叫法原样写）做 18px 描边小胶囊，不铺底；id 用等宽，进度数字用等宽数字 */
 .jobs-card-type {
   display: inline-flex;
   flex: none;
@@ -1702,8 +1727,9 @@ button.usage-context:hover,
   height: 18px;
   padding: 0 var(--space-1-5);
   border-radius: var(--radius-sm);
-  background: var(--bg-active);
-  color: var(--text-2);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--text-3);
   font-size: var(--fs-2xs);
   font-weight: var(--fw-medium);
   line-height: 1;
@@ -1714,6 +1740,9 @@ button.usage-context:hover,
   font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
   color: var(--text-3);
+}
+.jobs-card-id {
+  font-family: var(--font-mono);
 }
 .jobs-card-progress {
   display: flex;

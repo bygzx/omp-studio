@@ -1,7 +1,10 @@
 // 数字的紧凑显示：上下文窗口、token 数、价格。K / M / B 不分语言。界面上的紧凑 token 数都用 formatCount；
 // 只有每轮脚注（tsp/turn-footer.ts）照 omp 终端的写法，和 omp 实时画的那行保持一致。
+import type { SessionAiu } from "../../../../shared/omp-wire/rpc-wire.generated.ts";
 
 const oneDecimal = (value: number, size: number): number => Number((value / size).toFixed(1));
+/** 1 AI credit = 1 AIU = 1e9 nano-AIU（omp 的 NANO_AIU_PER_CREDIT）。 */
+const NANO_AIU_PER_CREDIT = 1e9;
 
 /** 12_345 → "12.3K"，999_960 → "1M"，1_500_000_000 → "1.5B"；小于 1000 原样。 */
 export function formatCount(value: number): string {
@@ -31,4 +34,12 @@ export function formatPercent(percent: number): string {
 export function cacheHitRate(tokens: { input: number; cacheRead: number; cacheWrite: number }): number | null {
   if (tokens.cacheRead + tokens.cacheWrite <= 0) return null;
   return tokens.cacheRead / (tokens.input + tokens.cacheRead + tokens.cacheWrite);
+}
+
+/**
+ * AI credits（1 AIU = 1e9 nano-AIU）：和 omp 的 formatAiuCredits 一样保留 4 位小数；
+ * 有缺失 billing frame 的调用（unknownCalls > 0）时末尾加 `+`，表示这是下限。
+ */
+export function formatAiuCredits(aiu: SessionAiu): string {
+  return `${(aiu.nano / NANO_AIU_PER_CREDIT).toFixed(4)}${aiu.unknownCalls > 0 ? "+" : ""}`;
 }

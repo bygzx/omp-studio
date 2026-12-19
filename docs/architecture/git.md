@@ -39,9 +39,10 @@
 - **setup 脚本**：主仓库 `.omp-studio/setup.ps1`（Windows，优先）、`.omp-studio/setup.cmd`（Windows）、`.omp-studio/setup.sh`（其他系统），取第一个存在的，在新 worktree 里运行，环境变量 `OMP_STUDIO_PROJECT_DIR`、`OMP_STUDIO_WORKTREE_DIR`，超时见 `worktree.ts` 的 `SETUP_TIMEOUT_MS`。读的是主仓库里的那份（可以没提交）。**失败则整个创建回滚**（移除 worktree 和分支，错误里带输出末尾）：在没装好依赖的目录里让 agent 干活只会产生误导性的失败。脚本是仓库里的可执行内容，所以只在用户明确选了 worktree 时运行，且要先经用户确认（见下「界面」）。
 - **合并**：在主仓库里 `git merge --no-edit <分支>`（能快进就快进）。拒绝（`blocked`）的情况：主仓库不在基分支、worktree 有任何未提交内容、主仓库有未提交的已跟踪改动。没有新提交 → `nothing_to_merge`。**冲突不自动解决**：`merge --abort` 退回合并前，返回冲突文件列表。合并不删除 worktree。
 - **丢弃**（`TaskPool.discardWorktree`）：先关任务进程（Windows 上进程占着目录删不掉），`worktree remove --force` + `rm`（EBUSY 等重试）+ `prune` + `branch -D`，清空记录里的 worktree 字段，再归档任务。斜杠菜单在这个 worktree（或子目录）里起过的项目 rpc-ui（`ProjectOmpPool`）也在删之前关掉（`tasks/runtime.ts` 的 `worktreeOps.remove` 调 `projectOmp.closeUnder`）。移除前必须是 git 登记在这个仓库名下、检出的正是任务分支、分支带 `studio/` 前缀的 worktree（位置不固定，所以按登记认，不按路径认）。还有别的任务（**含已归档的**）共用这个 worktree 时拒绝（分叉共用 worktree，见 session-tree.md）。含未提交和未合并的内容，界面必须先确认。归档任务本身不删 worktree。
+- **合并 / 丢弃前核对状态**（`verifyTaskWorktree`，只读）：核对项目目录仍是主仓库根、任务当前 cwd（`record.cwd ?? worktreePath`，`/move`、`/wt` 的 OSC 7 之后会变）的 git root 仍是记录的 `worktreePath`、检出的分支仍是记录的 `worktreeBranch`，且这个 worktree 仍登记在主仓库下。`/wt` 换到别的 worktree、记录目录被删/不是仓库、分支被换或 detached、未登记都抛错拒绝；错误信息同时给出实际目录/分支和记录目录/分支；不猜测目标、不自动改绑记录，拒绝发生在关闭任务进程和任何 worktree 写操作之前。丢弃时仍先检查共享（同一 `worktreePath` 还有别的任务，含已归档）并拒绝。`removeWorktree` 不带 `cwd` 的内部路径（创建回滚、无主清理）保留原行为，目录已删时仍能清理登记/分支。
 - **清理无主 worktree**：先 `worktree prune`；再看 git 登记的、分支是 `studio/` 前缀、没有任何任务记录（含已归档）引用的 worktree（不管在哪个位置）：干净且分支已合入 HEAD 的删除；有未提交改动（`dirty`）、有未合并提交（`unmerged`）的保留并报告。不是 `studio/` 分支的不碰。不用 `omp worktree clear`：它按目录整体清，`--all` 会清掉别的仓库、别的工具建的。
 - **worktree 被删除的任务**：启动前检查 `worktreePath` 是否还在，不在就拒绝启动，状态 `error`、`TaskError.kind = "worktree_missing"`（不占进程名额，也不退回项目目录）。和 omp 一致：只能查看记录，不能继续聊；界面显示一行说明、隐藏"重新连接"、输入框禁用。
-- 已知局限：归档的 worktree 任务被恢复时（`resume`）按 `worktreePath` 启动；丢弃后再恢复同一任务则回到项目目录，而它的会话文件里记的 cwd 是已删除的 worktree。`resume` 没有为此特殊处理，**待仓库所有者决定**。
+- 待决定（归档恢复）：归档的 worktree 任务被恢复时（`resume`）按 `worktreePath` 启动；丢弃后再恢复同一任务则回到项目目录，而它的会话文件里记的 cwd 是已删除的 worktree。当前保护只拒绝状态不一致的合并/丢弃，不决定丢弃后如何恢复归档任务（禁止恢复、开新会话还是显式选新目录）；`resume` 没有为此特殊处理，**待仓库所有者决定**。
 
 ## 提交、推送、PR
 

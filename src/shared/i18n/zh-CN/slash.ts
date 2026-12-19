@@ -23,6 +23,7 @@ export const slash = {
   jobsKillUsage: "用法：/jobs kill <id>|all",
   contextDesc: "查看 context 占用和构成",
   todoDesc: "查看待办板",
+  handoffDesc: "交接：/handoff --local 不经模型保存本地交接 brief",
   jobsEmpty: "这个任务还没有后台任务",
   todoEmpty: "这个任务还没有待办",
   contextEmpty: "omp 还没有给出 context 占用",

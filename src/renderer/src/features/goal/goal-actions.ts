@@ -2,8 +2,11 @@
 // 状态不在这里缓存：结果经 TaskState.goal 回到界面（主进程读输入框卡片上的目标行为准）。
 import type { TFunction } from "../../../../shared/i18n/index.ts";
 import type { TaskGoal, TaskId } from "../../../../shared/ipc.ts";
+import { parseGoalBudgetInput } from "../../../../shared/tsp/goal.ts";
+import { errorDetail } from "../../../../shared/ui/errors.ts";
 import { reportError } from "../../ui/errors.ts";
 import { pushToast } from "../dialogs/index.ts";
+import { formatCount } from "../composer/usage-format.ts";
 import type { GoalButton } from "./goal-model.ts";
 
 /** `/goal <目标>`：失败时抛出（斜杠命令的约定：草稿放回输入框，错误由调用方报告）。 */
@@ -33,4 +36,37 @@ export async function showGoal(taskId: TaskId, t: TFunction): Promise<void> {
       ? t("goal.current", { status: t(`goal.status.${goal.status}`), objective: goal.objective })
       : t("goal.none"),
   });
+}
+
+/** `/goal budget`（没有值）：用 toast 说出当前已用量和预算。 */
+async function showGoalBudget(taskId: TaskId, t: TFunction): Promise<void> {
+  const goal: TaskGoal | null = await window.studio.taskGoal(taskId, "get");
+  pushToast({
+    message: goal
+      ? t("goal.budgetCurrent", {
+          used: formatCount(goal.tokensUsed),
+          budget: goal.tokenBudget === null ? t("goal.budgetUnset") : formatCount(goal.tokenBudget),
+        })
+      : t("goal.none"),
+  });
+}
+
+/** `/goal budget <值>`：本地校验后发 omp 的 `/goal budget <n|off>`；非法输入或 omp 拒绝时弹 toast 显示真实原因，不改目标状态。 */
+export async function applyGoalBudgetText(taskId: TaskId, raw: string, t: TFunction): Promise<void> {
+  if (raw === "") {
+    await showGoalBudget(taskId, t);
+    return;
+  }
+  const parsed = parseGoalBudgetInput(raw);
+  if (parsed.kind === "invalid") {
+    const message = t(`goal.budget.error.${parsed.reason}`);
+    pushToast({ level: "error", message, title: message });
+    return;
+  }
+  try {
+    await window.studio.setTaskGoalBudget(taskId, parsed.kind === "clear" ? null : parsed.budget);
+  } catch (error) {
+    const detail = errorDetail(error) || t("error.generic");
+    pushToast({ level: "error", message: detail, title: detail });
+  }
 }

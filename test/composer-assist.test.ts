@@ -139,4 +139,34 @@ describe("@ 文件引用补全", () => {
     const midRef = atReference(mid, 7);
     if (midRef) expect(applyFileCompletion(mid, 7, midRef, "src/a.ts").text).toBe("see @src/a.ts tail");
   });
+  it("目录候选插入 @目录/，不补空格，光标停在 / 后", () => {
+    expect(applyFileCompletion("see @sr", 7, { start: 4, query: "sr" }, "src/main/")).toEqual({
+      text: "see @src/main/",
+      caret: 14,
+    });
+    expect(applyFileCompletion("@", 1, { start: 0, query: "" }, "src/")).toEqual({
+      text: "@src/",
+      caret: 5,
+    });
+  });
+  it('路径带空格时用 @"…"：文件闭合引号并补空格，目录保持开引号', () => {
+    expect(atReference('see @"my dir/', 13)).toEqual({ start: 4, query: "my dir/" });
+    expect(atReference('see @"my dir"', 14)).toBeNull();
+    const file = "backlog/docs/train/doc-1 - 话术.md";
+    const picked = applyFileCompletion("@doc-1", 6, { start: 0, query: "doc-1" }, file);
+    expect(picked.text).toBe(`@"${file}" `);
+    expect(picked.caret).toBe(picked.text.length);
+    const dir = applyFileCompletion("@", 1, { start: 0, query: "" }, "my dir/");
+    expect(dir.text).toBe('@"my dir/');
+    expect(dir.caret).toBe(dir.text.length);
+  });
+  it("替换已经带引号的引用：连同后面的闭合引号一起换掉", () => {
+    const text = 'see @"my d" tail';
+    const ref = atReference(text, 10);
+    expect(ref).toEqual({ start: 4, query: "my d" });
+    if (!ref) return;
+    const done = applyFileCompletion(text, 10, ref, "my dir/file.txt");
+    expect(done.text).toBe('see @"my dir/file.txt" tail');
+    expect(done.caret).toBe(done.text.indexOf("tail"));
+  });
 });

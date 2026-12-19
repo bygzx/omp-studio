@@ -1,7 +1,7 @@
 // omp 的 TUI 才有的内置斜杠命令：TSP 任务跑的是交互式 omp，这些命令能用；但 `get_available_commands`（rpc-ui 的列表，
 // 只列有 `handle` 的内置命令）里没有它们。斜杠菜单要把它们合并进去，发送守卫也不能把它们当成"未知命令"拦下。
-// 来源：omp 18.12.6 源码 `packages/coding-agent/src/slash-commands/builtin-*.ts` 里只有 `handleTui`、没有 `handle` 的条目
-// （2026-10-23 整理）；omp 升级后新增或改名的 TUI 命令要重新对一遍这张表。名称、别名、参数提示、说明照 omp 原文。
+// 来源：omp 19.8.0 源码 `packages/coding-agent/src/slash-commands/builtin-*.ts` 里只有 `handleTui`、没有 `handle` 的条目
+// （2026-12-18 整理）；omp 升级后新增或改名的 TUI 命令要重新对一遍这张表。名称、别名、参数提示、说明照 omp 原文。
 // studio 自己接管的命令（`studio-slash-table.ts`）在合并时由 `withStudioSlash` 去重，不用在这里排除。
 import type { AvailableSlashCommand } from "./omp-wire/rpc-wire.generated.ts";
 
@@ -30,11 +30,13 @@ export const OMP_TUI_ONLY_COMMANDS: readonly AvailableSlashCommand[] = [
   tui("pause", "Freeze all agents (main, subagents, advisor) until resumed"),
   tui("quit", "Quit the application", undefined, ["q"]),
   tui("exit", "Exit the application"),
-  tui("restart", "Restart omp with the same launch flags, resuming this session"),
+  tui("restart", "Restart omp with the same launch flags, resuming this session and its running subagents"),
   tui("new", "Start a new session"),
   tui("clear", "Clear the conversation context in place, keeping the session"),
   tui("delete", "Delete the current session and start a new one"),
-  tui("resume", "Resume a different session", "[session id|@claude|@codex]"),
+  tui("resume", "Resume a different session", "[session id|@claude|@codex|@agy]"),
+  tui("secrets", "Manage saved and session secrets (list, add, rm)", "[list|add|rm]"),
+  tui("schedule", "Send a prompt later: after a duration, at a time, or when the rate limit resets", "[list|cancel]"),
   tui("btw", "Ask a side question, or browse this session's BTW history", "[question]"),
   tui("tan", "Run a full background agent on tangential work", "<work>"),
   tui("omfg", "Forge a TTSR rule from a complaint to stop a recurring behavior", "<complaint>"),
@@ -45,11 +47,12 @@ export const OMP_TUI_ONLY_COMMANDS: readonly AvailableSlashCommand[] = [
   tui("plan", "Toggle plan mode (agent plans before executing)", "[prompt]"),
   tui("plan-review", "Re-open the plan review for the latest plan (plan mode only)"),
   tui("vibe", "Toggle vibe mode (direct persistent fast/good worker sessions; read-only toolset)", "[prompt]"),
+  tui("precise", "Toggle precise mode (auto-continues when Jev detects cut corners)", "[prompt]"),
   tui("goal", "Toggle goal mode (persistent autonomous objective for this session)", "[objective]"),
   tui("guided-goal", "Have the agent interview you in chat, then set up goal mode", "[rough objective]"),
   tui(
     "loop",
-    "Toggle loop mode: the next prompt you send re-submits after every yield; bound it with a count/duration or --while/--until '<cmd>'",
+    "Toggle loop mode. While enabled, the next prompt you send re-submits after every yield. Bound it with a count/duration, or gate it with `--until '<cmd>'` / `--while '<cmd>'` — the command's exit status decides whether the next iteration runs. Escape suspends the ongoing loop. While a loop runs, typed messages steer it once; /loop <prompt> replaces its prompt and a bare /loop disables it.",
     "[count|duration] [--while|--until '<cmd>'] [prompt]",
   ),
   tui("queue", "Queue a message for after the agent yields", "<message>"),
@@ -57,13 +60,14 @@ export const OMP_TUI_ONLY_COMMANDS: readonly AvailableSlashCommand[] = [
   tui("extensions", "Open Extension Control Center dashboard", undefined, ["status"]),
   tui("agents", "Open the agents hub (per-agent model, prewalk, and advisor)"),
   tui("git", "Open the git UI (split diff viewer, staging, commit composer)", "[revision]"),
-  tui("hub", "Open the live Agent Hub"),
+  tui("local", "Open a session local:// file in $EDITOR (picker when no name given)", "[name]"),
+  tui("hub", "Open the live Agent Hub (subagents, including finished ones)", undefined, ["subagents"]),
   tui("branch", "Rewind to a previous message, keeping the old path as a branch", undefined, ["rewind"]),
-  tui("fork", "Create a new fork from a previous message"),
+  tui("fork", "Fork this session, or open it in a multiplexer pane or window", "[pane|window|tab]"),
   tui("tree", "Navigate session tree (switch branches)"),
   tui("login", "Login with OAuth provider", "[provider|redirect URL]"),
   tui("logout", "Logout from OAuth provider", "[provider]"),
-  tui("skills", "Search, install, and update skills from the skills.omp.sh registry"),
+  tui("skills", "Search, install, and update registry skills; review learned skills"),
 ];
 
 const namesOf = (command: AvailableSlashCommand): string[] => [command.name, ...(command.aliases ?? [])];

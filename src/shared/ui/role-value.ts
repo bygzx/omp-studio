@@ -14,6 +14,7 @@ const levels: readonly ConfiguredThinkingLevel[] = [
   "high",
   "xhigh",
   "max",
+  "persistent",
 ];
 
 export interface RoleValue {

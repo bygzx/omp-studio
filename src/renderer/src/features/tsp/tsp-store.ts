@@ -421,6 +421,7 @@ export function useTspNoVisibleChild(
     if (mode === "off") return false;
     const env: DrawEnv = {
       peek: (id) => peekTspNode(taskId, sf, id),
+      surface: peekTspDocument(taskId)?.surfaces.get(sf) ?? null,
       get hasErrorCard() {
         return roleIndex(taskId, sf)?.trailingError != null;
       },

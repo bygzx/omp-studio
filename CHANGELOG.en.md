@@ -10,6 +10,38 @@ How to write it:
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-18
+
+### Added
+
+- Support for omp 19.8.0 modes and thinking levels: Precise mode and the Persistent thinking level are available, mode-switch conflicts show omp's message, and the current mode is restored from the session even when the terminal hides mode status.
+- Model and file pickers match omp 19.8: new anchoring, search bars, flow and tiled layouts render and operate correctly.
+- The model picker's preset section shows the current preset (including "No preset") and can switch to no preset or clear it; missing presets are marked, and presets apply as the new-session default with omp's updated semantics.
+- Messages containing keys or tokens go through omp's secret confirmation flow (name to protect, this session only, or plain text); a Cancel send action next to the confirmation restores the whole draft. Follow-up while busy uses omp's follow-up shortcut, and candidate secrets are redacted as `[protected secret]` in drafts, input history and logs.
+- Drafts now persist in full (text, images, file references, paste blocks and numbering) and restore after switching tasks or restarting; missing, changed or inaccessible files are marked on the card and block sending, and attachments over storage limits report which ones weren't saved.
+- A "Local handoff" action (`/handoff --local`, requires omp 19.5.0 or newer) in the context popover saves a reviewable local handoff brief without calling the model, lets you view it and continue in a new task in the same project.
+- Goal bars have a "Budget" button showing tokens used and the budget; enter a positive integer to adjust or `off` to clear it. A budget-limited goal shows that state and recovers when the budget is raised.
+- Session info and the usage popover show AI Credits reported by omp 19.8, marking calls with no billing frame (lower bound) and calls that reported no token counts (tokens and cost may be undercounted).
+- Signing out of an account now shows the full outcome: the local credential removal, a provider disconnect failure with its reason and management link, or another credential source that can still authenticate, instead of treating local removal as complete success.
+- Rich text blocks in replies (callouts, details, tabs, columns, cards, steps, stats, trees) and markers such as `[INFERENCE]` render per the spec; text marks support colors, hover previews and expanding collapsed pastes.
+- `path:line` location references in replies open the corresponding file, scroll to and highlight that line (ranges, columns and multi-line forms included).
+- The composer's `@` completion can pick directories now: a bare `@` lists the current directory (directories first), picking one inserts `@dir/` to keep drilling down, and plain queries also find deep files and directories.
+
+### Fixed
+
+- Background jobs match omp 19.8's new jobs window: jobs switch as tabs and can be closed or cancelled individually; the composer's job pills show each running job's command and open directly to that job.
+- The approval card matches omp 19.8's layout: Approve / Deny options are shown directly again, and Enter / Ctrl+Enter / Ctrl+O still work.
+- Plugin reload works on omp 19.8 again: `/reload-plugins` on 19.7 and `/reload keep` from 19.8 onward.
+- Before merging or discarding a worktree, the task record is checked against the actual worktree (directory, branch, registration); mismatches are refused with the actual and recorded values instead of operating on the wrong directory.
+- `@` completion now finds deep files whose names contain spaces (inserted as `@"…"`), and large projects are no longer cut off by the file index cap.
+- Slash command menus are cached per directory and refresh automatically when command or skill files or nested directories change, so typing `/` no longer waits for omp to start every time.
+
+### Changed
+
+- The protocol baseline moved from omp 19.2.1 to 19.8.0, aligned with real omp 19.8.0 behavior for input, approvals, jobs, modes, goals and rich text.
+- The slash command table is updated for omp 19.8.0, recognizing `/precise`, `/secrets`, `/schedule` and `/local`, so sending them no longer reports an unknown command.
+- `display.usage.enabled` and `display.usage.items` are exposed in Settings; restored per-turn usage footers follow them and show the same items as live usage rows.
+
 ## [0.13.1] - 2026-12-02
 
 ### Added

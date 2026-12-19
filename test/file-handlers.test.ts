@@ -89,9 +89,23 @@ describe("默认文件夹的根目录", () => {
     expect(file.kind).toBe("text");
     // 落在根内的绝对路径照样可预览。
     expect((await fileHandlers.readPreviewFile(target, path.join(chats, "笔记 一.md"))).kind).toBe("text");
-    // `@` 补全跳过名字里有空白的文件（引用会在空格处断开），其余照常补全。
+    // 名字带空格的路径也进补全（插入时写成 `@"…"`），其余照常补全。
     await writeFile(path.join(chats, "笔记二.md"), "x\n");
-    expect(await fileHandlers.listProjectFiles(target, "笔记")).toEqual(["笔记二.md"]);
+    await mkdir(path.join(chats, "深层目录"));
+    await writeFile(path.join(chats, "深层目录", "深.txt"), "x\n");
+    expect(await fileHandlers.listProjectFiles(target, "笔记")).toEqual(["笔记二.md", "笔记 一.md"]);
+    expect(await fileHandlers.listProjectFiles(target, "笔记 一")).toEqual(["笔记 一.md"]);
+    // 裸 `@` 列这一层，目录在前；`@目录/` 列下一层；普通查询同时匹配文件和目录。
+    expect((await fileHandlers.listProjectFiles(target, "")).sort()).toEqual(
+      ["子 目录/", "深层目录/", "笔记 一.md", "笔记二.md"].sort(),
+    );
+    expect(await fileHandlers.listProjectFiles(target, "子 目录/")).toEqual(["子 目录/深层.txt"]);
+    expect(await fileHandlers.listProjectFiles(target, "深层目录/")).toEqual(["深层目录/深.txt"]);
+    expect(await fileHandlers.listProjectFiles(target, "深")).toEqual([
+      "深层目录/",
+      "深层目录/深.txt",
+      "子 目录/深层.txt",
+    ]);
   });
 
   it("越界路径仍被拒绝（目录存在与否都一样）", async () => {

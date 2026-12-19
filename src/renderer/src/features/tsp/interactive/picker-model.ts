@@ -5,7 +5,37 @@ import type {
   TspPickerItem,
   TspPickerLevel,
   TspPickerProps,
+  TspText,
 } from "../../../../../shared/tsp/tsp.generated.ts";
+
+/** 搜索放在哪儿：缺省在头一行（`"head"`）。 */
+export function pickerSearch(p: Pick<TspPickerProps, "search">): NonNullable<TspPickerProps["search"]> {
+  return p.search ?? "head";
+}
+
+/** 列表方向：缺省向下（`"down"`），只有 `"up"` 才倒过来。 */
+export function pickerFlow(p: Pick<TspPickerProps, "flow">): NonNullable<TspPickerProps["flow"]> {
+  return p.flow === "up" ? "up" : "down";
+}
+
+/** 模态弹层（缺省 true）；modal:false 是贴着输入框的 modeless 面板。 */
+export function pickerModal(p: Pick<TspPickerProps, "modal">): boolean {
+  return p.modal !== false;
+}
+
+/** 预览位置：缺省 md 没有、其余在侧面；没有 anchor 时 aside 退化成 side（规范）。 */
+export function pickerPreview(
+  p: Pick<TspPickerProps, "preview" | "size" | "anchor">,
+): NonNullable<TspPickerProps["preview"]> {
+  const preview = p.preview ?? (p.size === "md" ? "none" : "side");
+  if (preview === "aside" && p.anchor === undefined) return "side";
+  return preview;
+}
+
+/** `{ caret }` 锚点（caret anchor）；不是就返回 null。 */
+export function caretAnchorOf(p: Pick<TspPickerProps, "anchor">): { caret: string; query?: [number, number] } | null {
+  return typeof p.anchor === "object" && p.anchor !== null && "caret" in p.anchor ? p.anchor : null;
+}
 
 /** 目录：`items` 整体替换；`itemsAdd` 按 id 增补 / 覆盖；`itemsDel` 按 id 删除。 */
 export interface PickerCatalog {
@@ -66,6 +96,7 @@ export function buildEntries(
   order: TspPickerProps["order"],
   layout: TspPickerProps["layout"],
   density?: TspPickerProps["density"],
+  flow?: TspPickerProps["flow"],
 ): { entries: PickerEntry[]; total: number; rows: number } {
   const entries: PickerEntry[] = [];
   let top = 0;
@@ -85,7 +116,34 @@ export function buildEntries(
       top += groupH;
     }
   }
-  return { entries, total: top, rows };
+  return { entries: flow === "up" ? flowUpEntries(entries) : entries, total: top, rows };
+}
+
+/**
+ * `flow:"up"`（bar 搜索从下往上读）：最下面一行是第一个条目，往上依次排；分组头放在本组条目的上方，
+ * 所以从上到下看是后进来的组 / 条目在前。位置从底边往上算好后再按 top 递增排好（和普通列表一样）。
+ */
+export function flowUpEntries(entries: readonly PickerEntry[]): PickerEntry[] {
+  const blocks: PickerEntry[][] = [];
+  let block: PickerEntry[] = [];
+  for (const entry of entries) {
+    if (entry.kind === "group" && block.length > 0) {
+      blocks.push(block);
+      block = [entry];
+    } else block.push(entry);
+  }
+  if (block.length > 0) blocks.push(block);
+  const bottomUp: PickerEntry[] = [];
+  for (const groupBlock of blocks) {
+    for (const entry of groupBlock) if (entry.kind === "row") bottomUp.push(entry);
+    for (const entry of groupBlock) if (entry.kind === "group") bottomUp.push(entry);
+  }
+  let bottom = bottomUp.reduce((sum, entry) => sum + entry.height, 0);
+  const positioned = bottomUp.map((entry) => {
+    bottom -= entry.height;
+    return { ...entry, top: bottom };
+  });
+  return positioned.sort((a, b) => a.top - b.top);
 }
 
 /** 档位滑杆（`level`）的当前格：`value` 在 `steps` 里的下标；不在里面时取 0。 */
@@ -179,6 +237,51 @@ export function compactNumber(n: number): string {
   if (abs >= 1e6) return `${trim(n / 1e6)}M`;
   if (abs >= 1e3) return `${trim(n / 1e3)}k`;
   return trim(n);
+}
+
+/** TspText 的纯文字（spans 直接拼）。 */
+function plainPickerText(text: TspText | undefined): string {
+  if (text === undefined) return "";
+  return typeof text === "string" ? text : text.map((span) => span.t).join("");
+}
+
+/** 一个事实列的值写成纯文字（tiles 短名 / bar pill 的事实）：bar 写成百分比，数字用紧凑写法。 */
+export function pickerFactText(item: TspPickerItem, column: TspPickerColumn): string {
+  const value = item.facts?.[column.id];
+  if (value === undefined) return "";
+  if (typeof value === "number") {
+    if (column.format === "bar") return `${Math.round(Math.max(0, Math.min(1, value)) * 100)}%`;
+    return compactNumber(value);
+  }
+  return plainPickerText(value);
+}
+
+/** tiles 的短名：第一列的事实（规范）。 */
+export function tileShortName(item: TspPickerItem, columns: readonly TspPickerColumn[]): string {
+  const first = columns[0];
+  return first === undefined ? "" : pickerFactText(item, first);
+}
+
+/** bar 的 pill 里代替 scope 计数的事实：最后一个 text 列（没写 format 或 format "text"）的值。 */
+export function lastTextFact(item: TspPickerItem, columns: readonly TspPickerColumn[]): string {
+  for (let i = columns.length - 1; i >= 0; i -= 1) {
+    const column = columns[i];
+    if (column === undefined || (column.format !== undefined && column.format !== "text")) continue;
+    const text = pickerFactText(item, column);
+    if (text !== "") return text;
+  }
+  return "";
+}
+
+/** bar pill 里 query 后面那段补全：优先 `completion`，没给就用选中项的 label。 */
+export function barCompletionOf(
+  completion: TspPickerProps["completion"],
+  selected: TspPickerItem | undefined,
+): string | undefined {
+  if (completion !== undefined && completion !== "") return completion;
+  if (selected === undefined) return undefined;
+  const label = plainPickerText(selected.label);
+  return label === "" ? undefined : label;
 }
 
 /** 头像：`text` 的前两个非空白字符。 */

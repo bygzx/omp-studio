@@ -1,8 +1,8 @@
-// 子代理详情（列表下方，不再套一层卡片）：头行 = 名字 + 模型 + 思考强度 + 结束 / 恢复；一排统计（数字在上、标签在下；用时在列表行上）；
+// 子代理详情（列表下方，不再套一层卡片）：头行 = 32px 身份块 + 名字/模型（上下排）+ 思考强度 + 结束 / 恢复；一排统计（数字在上、标签在下；用时在列表行上）；
 // 任务说明（Markdown 全文）；最终输出；对话记录（omp Hub 详情里的 Recent activity；默认收起，工具调用的细节点开才看，仓库所有者 2026-10-27）。
 // 状态在选中的那一行上，这里不重复。
 // 统计来自文档里的 `agent` 节点；最终输出（`.md`）和记录（会话文件）经 IPC 只读 omp 的存档。插话框在面板底部（AgentsPanel）。
-import { useMemo, useState } from "react";
+import { useMemo, useState, type CSSProperties } from "react";
 import type { TaskId } from "../../../../shared/ipc.ts";
 import { isAgentActive, type HubAgent } from "../../../../shared/tsp/agent-hub.ts";
 import { useT } from "../../i18n/use-t.ts";
@@ -18,6 +18,8 @@ import { formatCost } from "../tsp/fmt.ts";
 import { shortModel } from "./format.ts";
 import {
   agentContextPercent,
+  agentHue,
+  agentInitial,
   agentProgress,
   canFocus,
   canKill,
@@ -144,6 +146,7 @@ function RecordSection({ taskId, state, live }: { taskId: TaskId; state: AgentRe
 
 export function AgentDetail({ taskId, agent, busy }: { taskId: TaskId; agent: HubAgent; busy: boolean }) {
   const t = useT();
+  const avatarStyle = { "--hue": `var(--chart-${agentHue(agent.name)})` } as CSSProperties;
   // 运行中每多一次工具调用重读一次记录（omp 的 Hub 也是实时的"最近活动"）；结束时再读一次拿最终输出。
   // 被唤醒的子代理节点不动（issue #23），按记录文件读到的字节数重读。
   const recordState = useAgentRecord(
@@ -179,32 +182,37 @@ export function AgentDetail({ taskId, agent, busy }: { taskId: TaskId; agent: Hu
     >
       <header className="agents-detail-head">
         <div className="agents-detail-id">
-          <span className="agents-detail-name" title={agent.name}>
-            {agent.name}
+          <span className="agents-avatar" aria-hidden="true" style={avatarStyle}>
+            {agentInitial(agent.name)}
           </span>
-          {showMeta && (
-            <span className="agents-detail-meta">
-              {agent.model !== null && (
-                <span className="agents-detail-model" title={agent.model}>
-                  {shortModel(agent.model)}
-                </span>
-              )}
-              {thinkingKey !== undefined && (
-                <span className="agents-detail-thinking" data-testid="agents-detail-thinking">
-                  {t(thinkingKey)}
-                </span>
-              )}
-              {typeof record?.fallbackModel === "string" && (
-                <Badge
-                  tone="warning"
-                  testId="agents-fallback-badge"
-                  title={t("composer.badge.fallbackTip", { model: record.fallbackModel })}
-                >
-                  {t("composer.badge.fallback")}
-                </Badge>
-              )}
+          <div className="agents-detail-id-text">
+            <span className="agents-detail-name" title={agent.name}>
+              {agent.name}
             </span>
-          )}
+            {showMeta && (
+              <span className="agents-detail-meta">
+                {agent.model !== null && (
+                  <span className="agents-detail-model" title={agent.model}>
+                    {shortModel(agent.model)}
+                  </span>
+                )}
+                {thinkingKey !== undefined && (
+                  <span className="agents-detail-thinking" data-testid="agents-detail-thinking">
+                    {t(thinkingKey)}
+                  </span>
+                )}
+                {typeof record?.fallbackModel === "string" && (
+                  <Badge
+                    tone="warning"
+                    testId="agents-fallback-badge"
+                    title={t("composer.badge.fallbackTip", { model: record.fallbackModel })}
+                  >
+                    {t("composer.badge.fallback")}
+                  </Badge>
+                )}
+              </span>
+            )}
+          </div>
         </div>
         {showActions && (
           <div className="agents-detail-actions">

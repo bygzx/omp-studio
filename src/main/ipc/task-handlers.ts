@@ -50,6 +50,7 @@ export const taskHandlers: HandlerGroup<
   | "createTask"
   | "openTask"
   | "sendPrompt"
+  | "cancelSecretPaste"
   | "submitQueuedMessages"
   | "stopTask"
   | "renameTask"
@@ -70,6 +71,7 @@ export const taskHandlers: HandlerGroup<
   | "branchTask"
   | "labelTreeEntry"
   | "taskGoal"
+  | "setTaskGoalBudget"
   | "openTaskFile"
   | "revealTaskFile"
   | "openTaskFolder"
@@ -137,6 +139,13 @@ export const taskHandlers: HandlerGroup<
     const text = parseString(objective, "objective", limits.goalObjectiveMaxChars, { allowEmpty: true }).trim();
     if (text === "") throw new IpcValidationError("objective 不能为空");
     return pool.taskGoal(id, goalOp, text);
+  },
+
+  setTaskGoalBudget: async (taskId, budget) => {
+    const pool = await getTaskPool();
+    const id = parseTaskId(taskId);
+    if (budget === null) return pool.taskGoalBudget(id, null);
+    return pool.taskGoalBudget(id, parseInteger(budget, "budget", 1, Number.MAX_SAFE_INTEGER));
   },
 
   openTaskFile: async (taskId, relPath, root) => {
@@ -243,6 +252,7 @@ export const taskHandlers: HandlerGroup<
     (await getTaskPool()).resizeTsp(parseTaskId(taskId), parseInteger(cols, "cols", 20, 1000)),
 
   sendPrompt: async (taskId, input) => (await getTaskPool()).sendPrompt(parseTaskId(taskId), parsePromptInput(input)),
+  cancelSecretPaste: async (taskId) => (await getTaskPool()).cancelSecretPaste(parseTaskId(taskId)),
   submitQueuedMessages: async (taskId) => (await getTaskPool()).submitQueuedMessages(parseTaskId(taskId)),
 
   stopTask: async (taskId) => (await getTaskPool()).stopTask(parseTaskId(taskId)),

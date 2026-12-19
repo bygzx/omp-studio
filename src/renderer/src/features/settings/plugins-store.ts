@@ -1,7 +1,8 @@
 // "插件"页的渲染进程状态：已装插件 + 市场（一份快照）、各市场的可装列表、各 npm 插件的设置值、诊断结果。
 // 主进程是权威：任何改动都经 runPluginAction，成功后重读快照；失败原样（omp 的话）经 reportError 弹出，不吞。
 import type { TFunction } from "../../../../shared/i18n/index.ts";
-import type { ProjectId, TaskState } from "../../../../shared/ipc.ts";
+import type { ProjectId, TaskId, TaskState } from "../../../../shared/ipc.ts";
+import { reloadPluginsInIdleTasks, reloadPluginsInTask } from "../../../../shared/omp-output/index.ts";
 import type {
   DiscoverEntry,
   DoctorCheck,
@@ -129,32 +130,26 @@ export function dismissReload(): void {
 }
 
 /**
- * 在空闲的任务里 `/reload-plugins`（会话级命令，每个任务自己的 omp 进程）。正在跑一轮、等你回答、还在启动的任务不碰，
- * 提示有几个没处理；一个失败不影响其他，失败原因汇总成一条错误。
+ * 单个任务里重新加载插件：19.7 的 omp 跑 `/reload-plugins`，19.8 起跑 `/reload keep`。
+ * 和插件页批量重载共用 shared/omp-output 的版本判断与成功判据；失败抛错，调用方不得报成功。
+ */
+export async function reloadTaskPlugins(taskId: TaskId): Promise<void> {
+  await reloadPluginsInTask(window.studio, taskId);
+}
+
+/**
+ * 在空闲的任务里重载插件（会话级命令，每个任务自己的 omp 进程；命令按 omp 版本选，见 `reloadTaskPlugins`）。
+ * 正在跑一轮、等你回答、还在启动的任务不碰，提示有几个没处理；一个失败不影响其他，失败原因汇总成一条错误。
  */
 export async function reloadRunningTasks(t: TFunction, tasks: readonly TaskState[]): Promise<void> {
-  const idle = tasks.filter((task) => task.status === "idle");
-  const busy = tasks.filter(
-    (task) => task.status === "running" || task.status === "needs_you" || task.status === "starting",
-  );
   patch({ reloading: true });
   try {
-    const failures: unknown[] = [];
-    let done = 0;
-    for (const task of idle) {
-      try {
-        await window.studio.runTaskCommand(task.id, { kind: "reloadPlugins" });
-        done += 1;
-      } catch (error) {
-        failures.push(error);
-      }
-    }
+    const { busy, done, failures } = await reloadPluginsInIdleTasks(window.studio, tasks);
     if (done > 0) pushToast({ level: "info", message: t("plugins.reload.done", { count: done }) });
-    else if (busy.length === 0 && failures.length === 0)
-      pushToast({ level: "info", message: t("plugins.reload.none") });
-    if (busy.length > 0) pushToast({ level: "warning", message: t("plugins.reload.busy", { count: busy.length }) });
+    else if (busy === 0 && failures.length === 0) pushToast({ level: "info", message: t("plugins.reload.none") });
+    if (busy > 0) pushToast({ level: "warning", message: t("plugins.reload.busy", { count: busy }) });
     if (failures.length > 0) reportError(t, failures[0], (message) => t("plugins.reload.failed", { message }));
-    if (busy.length === 0 && failures.length === 0) patch({ reloadPending: false });
+    if (busy === 0 && failures.length === 0) patch({ reloadPending: false });
   } finally {
     patch({ reloading: false });
   }

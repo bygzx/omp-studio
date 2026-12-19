@@ -16,6 +16,7 @@ import { isRecord } from "../../../../../shared/type-guards.ts";
 import { nodeRole } from "../../../../../shared/tsp/document.ts";
 import { ASK_TOOL_NODES, ASK_TOOL_ROLE, openAskTool, sameOpenAskTool } from "../../../../../shared/tsp/ask-gate.ts";
 import { labels } from "../labels.ts";
+import { toolEndStatus } from "../../../../../shared/tsp/tool-runs.ts";
 import { Check, ChevronDown } from "../../../icons.tsx";
 import { openHref, runAction } from "../actions.ts";
 import { CopyGlyph, useCopy } from "../../../ui/CopyGlyph.tsx";
@@ -220,8 +221,18 @@ function toolPreview(preview: unknown): ToolPreview {
   return { mode: "none" };
 }
 
-function ToolTime({ status, age, took }: { status: ToolStatus; age: number | undefined; took: number | undefined }) {
-  const live = status === "running" || status === "pending";
+function ToolTime({
+  status,
+  age,
+  took,
+  expired,
+}: {
+  status: ToolStatus;
+  age: number | undefined;
+  took: number | undefined;
+  expired: boolean;
+}) {
+  const live = !expired && (status === "running" || status === "pending");
   const value = useAge(age, live && age !== undefined);
   if (live ? age === undefined : took === undefined && age === undefined) return null;
   const shown = live ? value : (took ?? age ?? 0);
@@ -252,9 +263,10 @@ export function Tool(props: NodeProps) {
   const { node, ctx } = props;
   const p = node.p;
   const reported = toolStatus(p.status);
-  // 进程不在了：还在跑的卡片画成已取消（和 `/jobs kill` 之后 omp 自己画的一样），计时停在进程结束那一刻（ToolTime 仍按运行中算）。
+  // expired 的调用已经结束（omp 的 wait 超时等）：不让它继续画成运行中；进程不在了时还在跑的画成已取消。
+  const expired = p.expired === true;
   const ended = useTspEnded();
-  const status = ended && (reported === "running" || reported === "pending") ? "cancelled" : reported;
+  const status = toolEndStatus(reported, expired, ended);
   const collapsible = p.collapsible === true;
   const [collapsed, toggle] = useFold(props, collapsible && p.collapsed === true);
   const preview = toolPreview(p.preview);
@@ -348,6 +360,7 @@ export function Tool(props: NodeProps) {
       {...nodeDomProps(props, "tsp-tool", { className: classes.join(" "), own, noTitle: true })}
       data-tk={asString(p.targetKind) ?? "text"}
       data-name={asString(p.name)}
+      data-expired={expired ? "" : undefined}
     >
       <i className="tsp-tool-bar" />
       <div
@@ -389,7 +402,7 @@ export function Tool(props: NodeProps) {
             </span>
           )}
         </span>
-        <ToolTime status={reported} age={asNumber(p.age)} took={asNumber(p.took)} />
+        <ToolTime status={reported} age={asNumber(p.age)} took={asNumber(p.took)} expired={expired} />
         <span className="tsp-tool-st">
           <ToolStatusGlyph status={status} />
         </span>

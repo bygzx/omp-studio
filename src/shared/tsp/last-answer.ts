@@ -48,7 +48,24 @@ export function answerText(surface: DocSurface, containerId: string): string {
     .join("\n\n");
 }
 
-/** 最后一个 inline surface（会话本体）里最后一条有正文的助手消息的 markdown 原文；没有回答时为 null。 */
+/**
+ * 助手消息上的复制 / 分叉动作是否可用（omp 的 answered 门槛）：完整回复照旧；
+ * 被中断的回复（`interrupted: true`）只有带正文时才可复制 / 分叉，空的中断回复不算回答。
+ */
+export function answerActionsVisible(
+  container: DocNode | undefined,
+  surface: DocSurface | undefined,
+  containerId: string,
+): boolean {
+  if (container?.p["interrupted"] !== true) return true;
+  return surface !== undefined && answerText(surface, containerId) !== "";
+}
+
+/**
+ * 最后一个 inline surface（会话本体）里最后一条有正文的助手消息的 markdown 原文；没有回答时为 null。
+ * 被中断的助手消息按 omp 的 `/copy`（getLastAssistantText）语义：带正文时复制这段截断正文；没有正文时返回 null，
+ * 不再往前找更早的完整回答，避免把截断的一轮当成完整结果。
+ */
 export function lastAnswerText(doc: TspDocument): string | null {
   let session: DocSurface | null = null;
   for (const surface of doc.surfaces.values()) if (surface.mode === "inline") session = surface;
@@ -59,7 +76,8 @@ export function lastAnswerText(doc: TspDocument): string | null {
     if (node === undefined) return;
     if (node.p["role"] === ASSISTANT_ROLE) {
       const text = answerText(session, id);
-      if (text !== "") answer = text;
+      if (node.p["interrupted"] === true) answer = text === "" ? null : text;
+      else if (text !== "") answer = text;
       return;
     }
     for (const child of node.c) walk(child);

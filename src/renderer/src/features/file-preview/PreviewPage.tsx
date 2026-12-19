@@ -11,6 +11,7 @@ import { Button, Checkbox, IconButton, Segmented } from "../../ui/controls.tsx";
 import { reportError } from "../../ui/errors.ts";
 import { FileTypeIcon } from "../../ui/FileTypeIcon.tsx";
 import { baseName, extension, PreviewContent } from "./PreviewContent.tsx";
+import type { SourceLocation } from "../../markdown/location.ts";
 import { snippetExtension, snippetFile, snippetLabel, type Snippet } from "./snippet.ts";
 
 type Load = { state: "loading" } | { state: "error"; message: string } | { state: "done"; file: PreviewFile };
@@ -34,11 +35,15 @@ export function PreviewPage({
   path,
   snippet,
   fromLink,
+  strictRoot,
+  location,
 }: {
   target: ProjectFilesTarget;
   path: string | null;
   snippet: Snippet | null;
   fromLink: boolean;
+  strictRoot?: boolean | undefined;
+  location?: SourceLocation | undefined;
 }) {
   const t = useT();
   const [load, setLoad] = useState<Load>({ state: "loading" });
@@ -66,6 +71,11 @@ export function PreviewPage({
   const palette = useFigurePalette();
   const shownSnippet = useMemo(() => (snippet === null ? null : snippetFile(snippet, palette)), [snippet, palette]);
 
+  const locationKey =
+    location === undefined
+      ? ""
+      : `${location.line}:${location.column ?? ""}:${location.endLine ?? ""}:${location.endColumn ?? ""}`;
+
   useEffect(() => {
     let cancelled = false;
     setLoad({ state: "loading" });
@@ -73,8 +83,10 @@ export function PreviewPage({
     setScripts(false);
     setZoom("fit");
     if (path === null) return;
+    // `path:line` 位置引用只打开任务根里的文件（越界、目录外和网络路径交给 readPreviewFile 拒绝）；
+    // 普通文件链接仍保留目录外只读预览。
     const read =
-      fromLink && target.kind === "task"
+      fromLink && target.kind === "task" && strictRoot !== true
         ? window.studio.readLinkedPreviewFile(target.taskId, path)
         : window.studio.readPreviewFile(target, path);
     read.then(
@@ -88,7 +100,12 @@ export function PreviewPage({
     return () => {
       cancelled = true;
     };
-  }, [target, path, snippet, fromLink]);
+  }, [target, path, snippet, fromLink, strictRoot]);
+
+  // 带行号打开 Markdown 时直接显示源码（渲染后的 Markdown 没有行号位置）；放在读取 effect 之后，覆盖它刚重置的 false。
+  useEffect(() => {
+    if (locationKey !== "") setSource(true);
+  }, [locationKey]);
 
   const file = shownSnippet ?? (load.state === "done" ? load.file : null);
   const filePath = snippet === null ? (file?.path ?? path ?? "") : "";
@@ -252,6 +269,7 @@ export function PreviewPage({
             imageRef={imageRef}
             isMarkdown={isMarkdown}
             isMermaid={isMermaid}
+            location={location}
             onExternal={taskId === null ? null : () => run(file.canOpen ? "openTaskFile" : "revealTaskFile")}
           />
         )}

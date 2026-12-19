@@ -11,14 +11,27 @@
 // 规则只有 SessionUsageAccumulator 一份：整段文本（summarizeSessionUsage）和增量读文件（tsp/session-files.ts）都喂给它。
 // 顺带按 omp 恢复会话的规则记当前分支上的模型（currentModel）：TSP 输入框卡片上只有模型显示名，多家 provider 重名时靠它认出是哪一家。
 import type { ModelKey, ModelUsage, SessionModelUsage } from "../../shared/ipc.ts";
-import type { TokenUsage } from "../../shared/omp-wire/rpc-wire.generated.ts";
+import type { SessionAiu, TokenUsage } from "../../shared/omp-wire/rpc-wire.generated.ts";
 import { finiteOrZero as num, isRecord } from "../../shared/type-guards.ts";
 import { feedSessionText, type SessionEntryConsumer, type SessionFileEntry } from "../tsp/session-file-reader.ts";
 
 const str = (value: unknown): string | null => (typeof value === "string" ? value : null);
 
 /** 一条 assistant 消息或 `model_usage` 记录的用量（requests 记 1）。 */
-type UsageRow = Omit<ModelUsage, "requests">;
+interface UsageRow {
+  provider: string;
+  modelId: string;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  total: number;
+  cost: number;
+  /** 这次调用上报的 nano-AIU（unknownCalls 为 0），或记录为缺失 billing frame（nano 0、unknownCalls 1）；没有为 null。 */
+  aiu: SessionAiu | null;
+  /** 这次调用没有 token 计数：token 和美元未知，不是 0。 */
+  tokensMissing: boolean;
+}
 
 /** 一条有 id 的记录里算用量要用的部分（不留整条记录）。 */
 interface UsageEntry {
@@ -57,6 +70,14 @@ function modelChangeOf(entry: SessionFileEntry): UsageEntry["model"] {
   return key === null ? null : { key, role: str(entry["role"]) ?? "default" };
 }
 
+/** omp 的 callAiu：有效的 `aiu.nano` 优先（有限且非负），否则 `aiuMissing` 记为未知调用；都没有返回 null。 */
+function aiuOf(usage: Record<string, unknown>): SessionAiu | null {
+  const aiu = usage["aiu"];
+  const nano = isRecord(aiu) ? aiu["nano"] : undefined;
+  if (typeof nano === "number" && Number.isFinite(nano) && nano >= 0) return { nano, unknownCalls: 0 };
+  return usage["aiuMissing"] === true ? { nano: 0, unknownCalls: 1 } : null;
+}
+
 function usageOf(entry: SessionFileEntry): UsageRow | null {
   let source: Record<string, unknown>;
   if (entry["type"] === "model_usage") {
@@ -64,6 +85,8 @@ function usageOf(entry: SessionFileEntry): UsageRow | null {
   } else if (entry["type"] === "message" && isRecord(entry["message"]) && entry["message"]["role"] === "assistant") {
     source = entry["message"];
   } else {
+    // 子代理的 task 工具结果 details.usage 只是子代理自己会话里调用的重复汇总（omp session-aiu-credits 测试同样不计），
+    // 算进来会和子代理自己的转录重复计数；按模型汇总也没有 provider/model 可归属。
     return null;
   }
   const usage = source["usage"];
@@ -77,6 +100,8 @@ function usageOf(entry: SessionFileEntry): UsageRow | null {
     cacheWrite: num(usage["cacheWrite"]),
     total: num(usage["totalTokens"]),
     cost: isRecord(usage["cost"]) ? num(usage["cost"]["total"]) : 0,
+    aiu: aiuOf(usage),
+    tokensMissing: usage["tokensMissing"] === true,
   };
 }
 
@@ -87,7 +112,17 @@ function sumModels(entries: readonly UsageEntry[]): ModelUsage[] {
     const key = `${usage.provider}/${usage.modelId}`;
     let row = models.get(key);
     if (row === undefined) {
-      row = { ...usage, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0, cost: 0, requests: 0 };
+      row = {
+        provider: usage.provider,
+        modelId: usage.modelId,
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        total: 0,
+        cost: 0,
+        requests: 0,
+      };
       models.set(key, row);
     }
     row.input += usage.input;
@@ -97,8 +132,46 @@ function sumModels(entries: readonly UsageEntry[]): ModelUsage[] {
     row.total += usage.total;
     row.cost += usage.cost;
     row.requests++;
+    if (usage.aiu !== null) {
+      const aiu = (row.aiu ??= { nano: 0, unknownCalls: 0 });
+      aiu.nano += usage.aiu.nano;
+      aiu.unknownCalls += usage.aiu.unknownCalls;
+    }
+    if (usage.tokensMissing) row.tokensMissingCalls = (row.tokensMissingCalls ?? 0) + 1;
   }
-  return [...models.values()].sort((a, b) => b.total - a.total);
+  const rows = [...models.values()];
+  for (const row of rows) {
+    // 和 omp 的 sessionAiu 一致：只上报 0 且没有缺失调用时不当成有 AIU，避免虚假零值。
+    if (row.aiu !== undefined && row.aiu.nano === 0 && row.aiu.unknownCalls === 0) delete row.aiu;
+  }
+  return rows.sort((a, b) => b.total - a.total);
+}
+
+interface UsageSummaryParts {
+  models: ModelUsage[];
+  aiu: SessionAiu | null;
+  tokensMissingCalls: number;
+}
+
+/** 一段记录（当前窗口或整个分支）的按模型用量、AIU 和缺失 token 调用数。 */
+function summarizeRows(entries: readonly UsageEntry[]): UsageSummaryParts {
+  const models = sumModels(entries);
+  let nano = 0;
+  let unknownCalls = 0;
+  let tokensMissingCalls = 0;
+  for (const { usage } of entries) {
+    if (usage === null) continue;
+    if (usage.aiu !== null) {
+      nano += usage.aiu.nano;
+      unknownCalls += usage.aiu.unknownCalls;
+    }
+    if (usage.tokensMissing) tokensMissingCalls++;
+  }
+  return {
+    models,
+    aiu: nano > 0 || unknownCalls > 0 ? { nano, unknownCalls } : null,
+    tokensMissingCalls,
+  };
 }
 
 /** 按文件顺序接收记录，summary() 随时给出到目前为止的按模型用量，currentModel() 给当前分支上 omp 会选的模型。 */
@@ -190,17 +263,20 @@ export class SessionUsageAccumulator implements SessionEntryConsumer {
       start = keptIndex >= 0 ? keptIndex : compactionIndex + 1;
       while (start > 0 && branch[start - 1]?.boundary === false) start--;
     }
-    const models = sumModels(branch.slice(start));
-    if (compactions === 0) return { models, compactions, whole: null };
-    const all = sumModels(branch);
-    return {
-      models,
-      compactions,
-      whole: {
-        total: all.reduce((sum, row) => sum + row.total, 0),
-        cost: all.reduce((sum, row) => sum + row.cost, 0),
-      },
+    const window = summarizeRows(branch.slice(start));
+    const result: SessionModelUsage = { models: window.models, compactions, whole: null };
+    if (window.aiu !== null) result.aiu = window.aiu;
+    if (window.tokensMissingCalls > 0) result.tokensMissingCalls = window.tokensMissingCalls;
+    if (compactions === 0) return result;
+    const all = summarizeRows(branch);
+    const whole: NonNullable<SessionModelUsage["whole"]> = {
+      total: all.models.reduce((sum, row) => sum + row.total, 0),
+      cost: all.models.reduce((sum, row) => sum + row.cost, 0),
     };
+    if (all.aiu !== null) whole.aiu = all.aiu;
+    if (all.tokensMissingCalls > 0) whole.tokensMissingCalls = all.tokensMissingCalls;
+    result.whole = whole;
+    return result;
   }
 }
 
@@ -218,6 +294,10 @@ export interface SessionTotals {
   tokens: TokenUsage;
   requests: number;
   wholeTokens: number;
+  /** 当前窗口的 AI credits；没有上报或缺失记录时没有这个字段。 */
+  aiu?: SessionAiu;
+  /** 当前窗口没有 token 计数的调用数；没有时为省略。 */
+  tokensMissingCalls?: number;
 }
 
 export function totalUsage(summary: SessionModelUsage): SessionTotals {
@@ -231,5 +311,8 @@ export function totalUsage(summary: SessionModelUsage): SessionTotals {
     tokens.total += row.total;
     requests += row.requests;
   }
-  return { tokens, requests, wholeTokens: summary.whole?.total ?? tokens.total };
+  const totals: SessionTotals = { tokens, requests, wholeTokens: summary.whole?.total ?? tokens.total };
+  if (summary.aiu !== undefined) totals.aiu = summary.aiu;
+  if (summary.tokensMissingCalls !== undefined) totals.tokensMissingCalls = summary.tokensMissingCalls;
+  return totals;
 }

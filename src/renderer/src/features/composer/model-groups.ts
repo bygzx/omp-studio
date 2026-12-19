@@ -141,7 +141,7 @@ export const roleLabel = (role: string) => role.charAt(0).toUpperCase() + role.s
 export const roleHintKey = (role: string): MessageKey | null =>
   isBuiltinRole(role) ? (`model.role.hint.${role}` as MessageKey) : null;
 
-const thinkingSuffix = /:(?:off|minimal|low|medium|high|xhigh|max)$/;
+const thinkingSuffix = /:(?:off|minimal|low|medium|high|xhigh|max|persistent)$/;
 
 /** `provider/model-id[:thinking]` → 模型；不是这种形式（`@role` 别名、`web/tavily` 之类不在列表里的）时由调用方对照列表过滤。 */
 export function parseRoleSelector(selector: string): ModelKey | null {

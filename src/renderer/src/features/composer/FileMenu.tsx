@@ -37,7 +37,9 @@ export function FileMenu({ id, open, files: liveFiles, active, onHover, onPick }
       {...presence.exitProps}
     >
       {files.map((file, index) => {
-        const cut = file.lastIndexOf("/") + 1;
+        // 目录候选以结尾 `/` 表示：名字后照 omp 补一个 `/`，父路径仍取它前面那段。
+        const shown = file.endsWith("/") ? file.slice(0, -1) : file;
+        const cut = shown.lastIndexOf("/") + 1;
         return (
           <button
             key={file}
@@ -52,8 +54,11 @@ export function FileMenu({ id, open, files: liveFiles, active, onHover, onPick }
             onMouseEnter={() => onHover(index)}
             onClick={() => onPick(file)}
           >
-            <span className="slash-name">{file.slice(cut)}</span>
-            {cut > 0 && <span className="slash-desc">{file.slice(0, cut - 1)}</span>}
+            <span className="slash-name">
+              {shown.slice(cut)}
+              {file.endsWith("/") ? "/" : ""}
+            </span>
+            {cut > 0 && <span className="slash-desc">{shown.slice(0, cut - 1)}</span>}
           </button>
         );
       })}

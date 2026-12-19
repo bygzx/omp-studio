@@ -1,6 +1,6 @@
 # 输入框的附件、大段粘贴和高度
 
-代码：`src/renderer/src/features/composer/` 的 `composer-tokens.ts`（纯函数，`test/composer-tokens.test.ts`）、`ComposerInput.tsx`（输入框本体）、`Attachments.tsx`（顶部卡片）、`use-attach.ts`、`use-draft-view.ts`、`draft-store.ts`、`field-height{,-store}.ts`、`caret-request.ts`、`composer-input.css`。界面规格见 `docs/design/spec.md` §4.14。
+代码：`src/renderer/src/features/composer/` 的 `composer-tokens.ts`（纯函数，`test/composer-tokens.test.ts`）、`draft-persistence.ts`（草稿持久化的纯函数）、`ComposerInput.tsx`（输入框本体）、`Attachments.tsx`（顶部卡片）、`use-attach.ts`、`use-draft-view.ts`、`draft-store.ts`、`field-height{,-store}.ts`、`caret-request.ts`、`composer-input.css`。界面规格见 `docs/design/spec.md` §4.14。
 
 ## 1. omp 18.12.5 的行为（实测）
 
@@ -29,7 +29,7 @@ studio 通过 TSP 的 `send` 事件把整条消息当文字交给 omp（`tsp-run
 - **图片**：粘贴 / 拖入的图片在**粘贴那一刻的光标处**插入占位符（转换是异步的，光标位置在转换前记下；落在别的占位符里面就挪到它后面；输入框没有焦点的拖入插在末尾；前后补空格，和 omp 的 `insertAtom` 一样），图片缩放转 WebP（`image-resize.ts`），占位符里的尺寸就是缩放后的。当前模型不收图片时 toast 并拒绝。
 - **发送**（`buildSubmission`，`actions.ts` 的 `sendDraft` 和草稿页的 `send` 都用它）：粘贴占位符换回原文；图片按文字里引用的编号排序、重新编号 1..k（占位符同步改写），没被引用的图片不发。主进程按占位符在 omp 的输入框里重建这条消息（下面「发图片」），占位符本身不进 omp。
 - **删除联动**：文字里的占位符没了（Backspace、剪切、选中删除、`setDraftText` 换文字），对应的图片 / 粘贴原文跟着删（`reconcileDraft`），后面的图片往前补号；点附件卡片的 ✕ = 去掉文字里的占位符。大段粘贴也有卡片：点开是只读预览，"展开成文字"（`expandPaste`）把占位符换回原文、粘贴记录随之清掉，发送内容和不展开时一样。
-- **输入历史**：存"粘贴换回原文、图片占位符去掉"的文字（`historyText`），studio 自己按项目持久化（`userData/input-history.json`，只存文字、不存附件二进制；见 [composer-input.md](composer-input.md) §4）；草稿里有附件时 ↑ 不翻历史（换掉文字会把附件一起丢掉）。草稿落盘（`saveDraft`，主进程存盘的只有文字）同样存展开后的文字，超过上限（`draft-store.ts` 的 `maxPersistedChars`）时退回占位符。
+- **输入历史**：存"粘贴换回原文、图片占位符去掉"的文字（`historyText`），studio 自己按项目持久化（`userData/input-history.json`，只存文字、不存附件二进制；见 [composer-input.md](composer-input.md) §4）；草稿里有附件时 ↑ 不翻历史（换掉文字会把附件一起丢掉）。草稿持久化见下面 §2.2（文字、图片、文件、大段粘贴和芯片位置都保存）。
 - **发送失败 / 撤回排队消息**（`restoreDraft` / `appendToDraft`）：把整份草稿接回现在的草稿后面，后面那份的占位符编号顺延（`appendDraft`，omp 的 `g5`）。主进程交回的每条消息是 `RestoredDraft`：文字里已用 `[Image #k]` 标好 `images[k-1]` 的位置，渲染进程逐条接起来（`draftFromRestored`）。
 - **显示编号 ≠ 草稿 / 发送编号**：omp 的图片和粘贴各有一套编号，但界面里图片 `#1`、文件 `#1`、粘贴 `#1` 并排出现会让人分不清。所以**界面上**（顶部卡片、文字里的芯片）所有附件共用一个计数 `#1..#N`：图片在前，然后文件，然后粘贴。换算在 `composer-tokens.ts` 的 `displayNumber` 和 `viewToText` 里的反向换算。草稿文字里的占位符、`reconcileDraft` 的补号、`buildSubmission` 发给 omp 的文字（图片重新编号、粘贴换回原文、文件换成 `@"路径"`）仍是 omp 自己的写法和编号。例：2 张图片 + 1 个文件 + 1 段粘贴，界面显示 `#1 #2`（图片）、`#3`（文件）、`#4`（粘贴）；删掉前面的附件时后面的显示编号跟着往前补。
 
@@ -41,6 +41,18 @@ omp 没有文件附件占位符；它读文件靠 `@path` 提及（`@` 补全插
 - **路径不进渲染进程**（[security.md](security.md)：渲染进程传来的路径不可信）：拖到输入框（`[data-composer-drop]`）或粘贴的文件，由 preload 在隔离世界里用 `webUtils.getPathForFile` 取路径，经内部通道 `composerFilesChannel` 交给主进程（没有附件按钮和系统文件对话框，附件只来自拖入和粘贴）。主进程（`src/main/files/composer-files.ts`）校验：绝对路径、不含 `"`（会破坏 `@"…"` 提及）、确实是普通文件，单次个数和登记表大小有上限；登记成不透明 id，推送 `composerFilesAdded`（id + 名字 + 大小）。目录不登记：拖放仍按"拖入文件夹 = 选项目"，粘贴的目录仍是把路径当文字插进输入框。
 - 发送：`buildSubmission` 把文件占位符换成 `\uE000file:N\uE001`，`PromptInput.fileIds[N-1]` 带 id；`tsp-runner.ts` 的 `sendPrompt` 在主进程用 id 换回路径（登记表里没有或文件已不在就 reject，草稿放回去），把占位符换成 `@"路径"`（反斜杠换成正斜杠）。第一句话的气泡里显示 `@名字`，不显示路径。
 - e2e 用 PowerShell 的 `Set-Clipboard -LiteralPath` 放真实的文件列表（CF_HDROP，同资源管理器里 Ctrl+C）再 Ctrl+V，覆盖粘贴文件 → 卡片 → 芯片 → 发送出去的 `@"路径"`（`test/e2e/tsp.e2e.ts`、`clipboard.e2e.ts`）；拖入造不出带磁盘路径的 File，没有 e2e；登记表的校验和占位符替换有单测（`test/composer-files.test.ts`）。
+
+### 2.2 草稿持久化（OMP-15）
+
+草稿按 key（任务 id 或 `new:<projectId>`）存进主进程，切任务、重启应用后恢复真实草稿而不是只剩文字：
+
+- **`drafts.json`**（`src/main/ipc/draft-handlers.ts`）：每个 key 一条 `{ text, files }`。`text` 保留占位符（`[Image #N, WxH]` / `[File #N, 名字]` / `[Paste #N, …]`），占位符本身就是芯片位置和编号关系；`files` 是主进程持有的文件引用（id、显示名、大小、**绝对路径**、登记时的 size / mtimeMs 快照）。旧版字符串条目读入时按 `{ text, files: [] }` 迁移。路径只在主进程和这个主进程独占的文件里，`getDraftStates` 返回给渲染进程的只有 id / 名字 / 大小 / 状态。
+- **`draft-attachments/<sha256(key)>.json`**：图片（WebP base64 + 宽高）、大段粘贴原文（编号 → 文字）、`pasteCounter`（只增不减）。文字和附件分开写：打字只更新 `drafts.json`，不会重发 / 重写图片 base64；插入或删除附件才更新附件文件（`draft-store.ts` 按数组引用判断附件有没有变）。两次写入都走 `writeFileAtomic`，主进程用一个串行队列合并文字和附件的更新。
+- **恢复**：渲染进程启动时 `getDraftStates()` 读回全部结构化草稿（`draftFromPersisted`，占位符对不上的按 `reconcileDraft` 清理）；读回前用户已经打过字的 key 不覆盖（`restoredDrafts`）。文件附件由主进程按保存的路径和快照重新核对：`ok`、`missing`（不存在）、`changed`（大小或 mtime 变了，不静默用新内容）、`unavailable`（无权限 / 路径不再合法）；卡片上明确标出状态（`attachment-file-status`），发送时 `resolveComposerFiles` 再校验一次，缺失 / 变化 / 不可访问都 reject，草稿整份放回输入框。文件在磁盘上重新出现或恢复原样前不会自动变成 ok。
+- **上限和超限提示**：`shared/ipc.ts` 的 `limits`（文字沿用 200k；图片最多 8 张、单张 base64 最多 2,000,000 字符、整份最多 8,000,000 字符；文件最多 20 个；大段粘贴最多 50 段、原文合计最多 500,000 字符）。主进程在 `saveDraftAttachments` 里裁掉超限 / 形状不对的附件并返回 `warnings`（`images` / `pastes` / `files`），**文字仍然保存**；渲染进程按当前语言弹一次 warning toast，并保持内存里的完整草稿。文字本身超过 200k 或写盘失败时保存 reject，渲染进程只报错、不动内存草稿，旧的落盘内容也不会被半截覆盖（原子写）。同一 key 的超限警告去重，不随每次输入重复弹。
+- **secret 边界（保留 OMP-7）**：`saveDraft` 对文字、`saveDraftAttachments` 对每段粘贴原文和文件名都走 `redactSecretCandidates`，凭据候选片段落盘成 `[protected secret]`；`draft-attachments/*.json` 同样不出现明文。内存草稿仍完整，omp 的保护 / 确认流程不变。
+- **清理**：任务删除 / 归档（`taskRemoved` → `forgetDraft`）删掉 `drafts.json` 条目和对应附件文件，并清掉只被这份草稿引用的文件登记项；其他任务的草稿和附件不动。草稿清空（发送后）同样删掉条目和附件文件。
+- **测试**：`test/draft-attachments.test.ts`（重启恢复、切换任务隔离、文件缺失 / 变化 / 不可访问、上限与写入失败、secret 落盘边界、归档 / 删除清理）、`test/draft-persistence.test.ts`（渲染侧纯函数：恢复合并、发送失败整份接回、编号和芯片一致）。
 
 ### 发图片（omp 自己的图片附件）
 

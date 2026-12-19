@@ -1,7 +1,8 @@
 // 输入历史的项目范围存储（渲染进程这一份是主进程 userData/input-history.json 的镜像）：用到某个项目时向主进程读一次，
 // 发送时先改内存、再通知主进程落盘。ComposerInput 的 ↑ 翻看和 Ctrl+R 搜索浮层读同一份（条目合并规则见 input-history.ts）。
 import { useEffect } from "react";
-import { pushEntry } from "../../../../shared/input-history.ts";
+import { MAX_HISTORY_CHARS, pushEntry } from "../../../../shared/input-history.ts";
+import { redactSecretCandidates } from "../../../../shared/tsp/secret-paste.ts";
 import type { ProjectId } from "../../../../shared/ipc.ts";
 import { createStore, useStoreValue } from "../../store/create-store.ts";
 import { reportErrorNow } from "../../ui/errors.ts";
@@ -36,11 +37,36 @@ export function useProjectHistory(projectId: ProjectId | null): readonly string[
   return useStoreValue(projects, (state) => (projectId === null ? none : (state[projectId] ?? none)));
 }
 
-/** 发送前调用：记进内存，并让主进程落盘（空的、太长的、和上一条相同的不记）。 */
-export function recordHistory(projectId: ProjectId, text: string): void {
+/**
+ * 发送前同步调用：记进内存，并让主进程落盘（空的、太长的、和上一条相同的不记）。
+ * `redactSecrets` = 文本命中凭据形状候选：先落占位符，等 omp 确认成“按普通文字”后再 `replaceHistory` 换回原文；
+ * 选择保护时不动，保持占位符（input-history.json 里不出现被保护的明文）。
+ */
+export function recordHistory(projectId: ProjectId, text: string, options?: { redactSecrets?: boolean }): void {
+  const value = options?.redactSecrets === true ? redactSecretCandidates(text) : text;
   const before = projects.get()[projectId] ?? none;
-  const after = pushEntry(before, text);
+  const after = pushEntry(before, value);
   if (after.length === before.length && after.at(-1) === before.at(-1)) return;
   projects.set({ ...projects.get(), [projectId]: after });
-  window.studio.recordInputHistory(projectId, text).catch(reportErrorNow);
+  window.studio.recordInputHistory(projectId, value).catch(reportErrorNow);
+}
+
+/** 把最近一条等于 `from` 的内存 / 落盘历史换成 `to`（保护确认成普通文字时用；找不到不动）。 */
+export function replaceHistory(projectId: ProjectId, from: string, to: string): void {
+  const fromTrimmed = from.trim();
+  const toTrimmed = to.trim();
+  const before = projects.get()[projectId] ?? none;
+  let index = -1;
+  for (let i = before.length - 1; i >= 0; i--) {
+    if (before[i] === fromTrimmed) {
+      index = i;
+      break;
+    }
+  }
+  if (index < 0) return;
+  const after = [...before];
+  if (toTrimmed === "" || toTrimmed.length > MAX_HISTORY_CHARS) after.splice(index, 1);
+  else after[index] = toTrimmed;
+  projects.set({ ...projects.get(), [projectId]: after });
+  window.studio.replaceInputHistory(projectId, from, to).catch(reportErrorNow);
 }

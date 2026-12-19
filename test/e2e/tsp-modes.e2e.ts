@@ -2,7 +2,7 @@
 // （fixtures/tsp/composer-{loop,retry,interrupted}.jsonl、compact-ok、hub-steer），不调真实模型。假 omp 只在收到和录制一样的 send 之后才继续，
 // 所以界面走得下去就证明发对了；另用 --log 断言它收到的 send / action。
 // 首发不能是斜杠命令：先 createTask，再用开关表单（runTaskCommand）或 sendPrompt 直发。
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
@@ -17,7 +17,7 @@ interface Started {
   cleanup(): Promise<void>;
 }
 
-async function start(fixture: string, speed: number): Promise<Started> {
+async function start(fixture: string, speed: number, env: Record<string, string> = {}): Promise<Started> {
   const work = await mkdtemp(path.join(os.tmpdir(), "omp modes e2e-"));
   const project = path.join(work, "项目 目录");
   await mkdir(project);
@@ -27,6 +27,7 @@ async function start(fixture: string, speed: number): Promise<Started> {
       command: process.execPath,
       args: [fakeOmp, fixture, `--speed=${speed}`, `--log=${log}`],
     }),
+    ...env,
   });
   try {
     await launched.app.evaluate(({ dialog }, dir) => {
@@ -239,6 +240,101 @@ test("聚焦子代理(hub-steer):状态行上方横幅写正在给 Beta 发消�
     await expect(banner).toHaveCount(0, { timeout: 30_000 });
   } finally {
     await started.cleanup();
+  }
+});
+
+test("Precise 模式(modes-19-8，omp 19.8.0 录制):会话开关菜单开启 → 胶囊 Precise → 浮层里关闭；发送的是 /precise", async () => {
+  test.setTimeout(90_000);
+  const started = await start("modes-19-8", 20);
+  try {
+    const { page } = started.launched;
+    await newTask(page);
+    await expect(page.getByTestId("toggles-button")).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId("mode-chip")).toHaveCount(0);
+
+    await page.getByTestId("toggles-button").click();
+    await expect(page.getByTestId("toggle-plan")).toBeVisible();
+    await expect(page.getByTestId("toggle-vibe")).toBeVisible();
+    await expect(page.getByTestId("toggle-precise")).toBeVisible();
+    await page.getByTestId("toggle-precise-switch").click();
+
+    const chip = page.getByTestId("mode-chip");
+    await expect(chip).toBeVisible({ timeout: 30_000 });
+    await expect(chip).toHaveAttribute("data-mode", "precise");
+    await expect(page.getByTestId("mode-chip-label")).toHaveText("Precise");
+    await expect(chip.locator("svg")).toHaveCount(1);
+    expect(await sentTexts(started)).toEqual(["/precise"]);
+
+    await page.keyboard.press("Escape");
+    await chip.click();
+    const section = page.getByTestId("mode-section");
+    await expect(section).toBeVisible();
+    await expect(section.getByTestId("toggle-precise-switch")).toHaveAttribute("aria-checked", "true");
+    // 当前是 Precise：浮层里只有 Precise 的控件，不会同时出现别的模式开关。
+    await expect(section.getByTestId("toggle-plan")).toHaveCount(0);
+    await expect(section.getByTestId("toggle-vibe")).toHaveCount(0);
+
+    await section.getByTestId("toggle-precise-switch").click();
+    await expect(chip).toHaveCount(0, { timeout: 30_000 });
+    expect(await sentTexts(started)).toEqual(["/precise", "/precise"]);
+  } finally {
+    await started.cleanup();
+  }
+});
+
+test("Precise 模式(modes-19-8):手敲 /precise 和 UI 走同一份状态回读，开 → 胶囊出现，再敲一次 → 消失", async () => {
+  test.setTimeout(90_000);
+  const started = await start("modes-19-8", 20);
+  try {
+    const { page } = started.launched;
+    await newTask(page);
+    const input = page.getByTestId("composer-input");
+    await expect(input).toBeEnabled({ timeout: 30_000 });
+
+    await input.fill("/precise");
+    await input.press("Enter");
+    const chip = page.getByTestId("mode-chip");
+    await expect(chip).toBeVisible({ timeout: 30_000 });
+    await expect(chip).toHaveAttribute("data-mode", "precise");
+    await expect(page.getByTestId("mode-chip-label")).toHaveText("Precise");
+
+    await input.fill("/precise");
+    await input.press("Enter");
+    await expect(chip).toHaveCount(0, { timeout: 30_000 });
+    expect(await sentTexts(started)).toEqual(["/precise", "/precise"]);
+  } finally {
+    await started.cleanup();
+  }
+});
+
+test("composer.bar 去掉 mode(modes-19-8 启动帧 + 会话文件 mode_change):文档没有 mode 片段也能显示当前 Precise 模式", async () => {
+  test.setTimeout(90_000);
+  const tmp = await mkdtemp(path.join(os.tmpdir(), "omp modes hidden bar-"));
+  const fixture = path.join(tmp, "modes-bar-hidden.jsonl");
+  const sessionFile = path.join(tmp, "session.jsonl");
+  // 真实的 modes-19-8 启动帧 + 第一条 `/precise` 的 send；后面添加 mode 片段的帧去掉（composer.bar 移除了 mode）。
+  // 会话文件是真实 omp 19.8 在 mode 被隐藏时仍会追加的那条 mode_change（composer.bar 只影响显示，不影响会话记录）。
+  const lines = (await readFile(path.join(root, "fixtures", "tsp", "modes-19-8.jsonl"), "utf8"))
+    .split("\n")
+    .filter((line) => line !== "");
+  await writeFile(fixture, `${lines.slice(0, 6).join("\n")}\n`);
+  const entry = (value: object) => `${JSON.stringify(value)}\n`;
+  await writeFile(
+    sessionFile,
+    entry({ type: "session", version: 3, id: "s", timestamp: "2026-12-18T00:00:00.000Z", cwd: tmp }) +
+      entry({ type: "mode_change", id: "m1", mode: "precise" }),
+  );
+  const started = await start(fixture, 20, { FAKE_TSP_SESSION_FILE: sessionFile });
+  try {
+    const { page } = started.launched;
+    await newTask(page);
+    const chip = page.getByTestId("mode-chip");
+    await expect(chip).toBeVisible({ timeout: 30_000 });
+    await expect(chip).toHaveAttribute("data-mode", "precise");
+    await expect(page.getByTestId("mode-chip-label")).toHaveText("Precise");
+  } finally {
+    await started.cleanup();
+    await rm(tmp, { recursive: true, force: true });
   }
 });
 

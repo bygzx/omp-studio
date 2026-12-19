@@ -41,9 +41,11 @@ describe("resolveToggleSlash", () => {
     expect(resolveToggleSlash("prewalk", "on")).toMatchObject({ kind: "usage" });
   });
 
-  it("/modelpreset：无参数和 list 开模型选择器；save / switch / delete 带一个可用的名字", () => {
+  it("/modelpreset：无参数和 list 开模型选择器；clear 不带名字；save / switch / delete 带一个可用的名字", () => {
     expect(resolveToggleSlash("modelpreset", "")).toEqual({ kind: "models" });
     expect(resolveToggleSlash("modelpreset", "list")).toEqual({ kind: "models" });
+    expect(text("modelpreset", "clear")).toBe("/modelpreset clear");
+    expect(resolveToggleSlash("modelpreset", "clear extra")).toMatchObject({ kind: "usage" });
     expect(text("modelpreset", "save cheap")).toBe("/modelpreset save cheap");
     expect(text("modelpreset", "switch deep-1")).toBe("/modelpreset switch deep-1");
     expect(text("modelpreset", "delete old")).toBe("/modelpreset delete old");

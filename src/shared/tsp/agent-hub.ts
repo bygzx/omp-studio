@@ -53,6 +53,7 @@ const THINKING_TOKENS: ReadonlyMap<unknown, ThinkingLevel> = new Map([
   ["thinkingHigh", "high"],
   ["thinkingXhigh", "xhigh"],
   ["thinkingMax", "max"],
+  ["thinkingPersistent", "persistent"],
 ]);
 
 // ───────── 列表（`agent` 节点） ─────────

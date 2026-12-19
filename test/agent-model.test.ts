@@ -4,12 +4,13 @@ import { withRevived, type HubAgent } from "../src/shared/tsp/agent-hub.ts";
 import {
   agentContextPercent,
   agentElapsed,
+  agentHue,
+  agentInitial,
   agentProgress,
   canKill,
   canRevive,
   canFocus,
   canSteer,
-  dotStatus,
   sameAgents,
   sortAgents,
 } from "../src/renderer/src/features/agents/agent-model.ts";
@@ -71,12 +72,7 @@ describe("子代理面板的操作规则", () => {
     expect(sorted.map((entry) => entry.name)).toEqual(["B", "D", "A", "C"]);
   });
 
-  it("状态点复用泳道样式；用时取结束总用时，没有取已用时间", () => {
-    expect(dotStatus("running")).toBe("running");
-    expect(dotStatus("pending")).toBe("running");
-    expect(dotStatus("failed")).toBe("failed");
-    expect(dotStatus("aborted")).toBe("aborted");
-    expect(dotStatus("done")).toBe("completed");
+  it("用时取结束总用时，没有取已用时间", () => {
     expect(agentElapsed(agent("A", "done", { took: 5000, age: 1 }))).toBe(5000);
     expect(agentElapsed(agent("A", "running", { age: 1200 }))).toBe(1200);
     expect(agentElapsed(agent("A", "running"))).toBeNull();
@@ -114,5 +110,33 @@ describe("子代理面板的操作规则", () => {
   it("sameAgents 按内容比较（IPC 之外的文档推导每次产生新对象）", () => {
     expect(sameAgents([agent("A", "running")], [agent("A", "running")])).toBe(true);
     expect(sameAgents([agent("A", "running")], [agent("A", "done")])).toBe(false);
+  });
+});
+
+describe("子代理身份块", () => {
+  it("颜色按名字 hash 稳定映射到 chart 1–6：同名不变、不越界、空名回退 1", () => {
+    expect(agentHue("")).toBe(1);
+    expect(agentHue("   ")).toBe(1);
+    expect(agentHue("Alpha")).toBe(agentHue("Alpha"));
+    expect(agentHue("  Alpha  ")).toBe(agentHue("Alpha"));
+    expect(agentHue("修复登录")).toBe(agentHue("修复登录"));
+    const names = ["Alpha", "Beta", "Gamma", "Delta", "Review", "FixOps", "子代理", "a".repeat(200), "🙂"];
+    const hues = names.map((name) => agentHue(name));
+    for (const hue of hues) {
+      expect(Number.isInteger(hue)).toBe(true);
+      expect(hue).toBeGreaterThanOrEqual(1);
+      expect(hue).toBeLessThanOrEqual(6);
+    }
+    expect(new Set(hues).size).toBeGreaterThan(1);
+  });
+
+  it("字形取名字首字符并大写，非拉丁保持原字符，空名回退 ?", () => {
+    expect(agentInitial("alpha")).toBe("A");
+    expect(agentInitial("  beta")).toBe("B");
+    expect(agentInitial("子代理")).toBe("子");
+    expect(agentInitial("éclair")).toBe("É");
+    expect(agentInitial("🙂x")).toBe("🙂");
+    expect(agentInitial("")).toBe("?");
+    expect(agentInitial("   ")).toBe("?");
   });
 });

@@ -5,6 +5,32 @@
 import type { TspTurnFooter } from "../../../../shared/ipc.ts";
 import { cacheHitRate, formatPercent } from "../composer/usage-format.ts";
 
+/**
+ * studio 恢复脚注只支持的 `display.usage.items`（omp 的 USAGE_ITEMS 里还有 request.*，恢复脚注不消费，
+ * 解析时和未知项一样过滤掉）。
+ */
+const USAGE_ITEMS = ["turn.time", "turn.tokens", "turn.cost"] as const;
+
+export type UsageItem = (typeof USAGE_ITEMS)[number];
+
+/** omp 的默认选择：每轮脚注显示时间、token、费用。 */
+const DEFAULT_USAGE_ITEMS: readonly UsageItem[] = ["turn.time", "turn.tokens", "turn.cost"];
+
+const knownUsageItems: ReadonlySet<string> = new Set(USAGE_ITEMS);
+const defaultUsageItemSet: ReadonlySet<UsageItem> = new Set(DEFAULT_USAGE_ITEMS);
+const emptyUsageItemSet: ReadonlySet<UsageItem> = new Set();
+
+/**
+ * `omp config list --json` 的 display.usage.enabled / display.usage.items → 恢复脚注要显示的项。
+ * 和 omp 的 `usageItems(settings)` 一样：enabled=false 时一项都不显示；items 没设置（undefined）用 omp 默认；
+ * 显式空数组表示全不选；不认识的项忽略。读不到设置（undefined）按 omp 默认显示完整脚注。
+ */
+export function resolveUsageItems(enabled: unknown, items: unknown): ReadonlySet<UsageItem> {
+  if (enabled === false) return emptyUsageItemSet;
+  if (!Array.isArray(items)) return defaultUsageItemSet;
+  return new Set(items.filter((item): item is UsageItem => typeof item === "string" && knownUsageItems.has(item)));
+}
+
 /** omp 的费用写法：不到半分钱 `<$0.01`，否则两位小数。 */
 function formatTurnCost(usd: number): string {
   return usd < 0.005 ? "<$0.01" : `$${usd.toFixed(2)}`;
@@ -57,14 +83,32 @@ function tokenDetail(footer: TspTurnFooter): string {
   return `${total.toLocaleString("en-US")} tokens (${footer.input.toLocaleString("en-US")} in · ${footer.output.toLocaleString("en-US")} out)`;
 }
 
-/** 脚注的文字和悬停提示（omp 的 `tLo`）；悬停再加缓存命中率和回答完成的时刻（omp 没有，studio 补，见 withTurnDetails）。 */
-export function formatTurnFooter(footer: TspTurnFooter): { text: string; title: string } {
+/**
+ * 脚注的文字和悬停提示（omp 的 `formatTurnUsage` / `tLo`）；悬停再加缓存命中率和回答完成的时刻（omp 没有，studio 补，见 withTurnDetails）。
+ * `items` 是 display.usage.items 里选中的项（默认全部三项）；只显示选中的 turn.* 项，没选中或这一轮没有用量数据时返回 null（不画虚假零值行）。
+ */
+export function formatTurnFooter(
+  footer: TspTurnFooter,
+  items: ReadonlySet<UsageItem> = defaultUsageItemSet,
+): { text: string; title: string } | null {
   const total = footer.input + footer.output;
-  const cost = footer.cost > 0 ? formatTurnCost(footer.cost) : undefined;
-  const elapsed = footer.elapsedMs === null ? undefined : formatDuration(footer.elapsedMs);
-  const short = [elapsed, `${formatTokens(total)} tok`, cost].filter((part) => part !== undefined).join(" · ");
-  const long = [elapsed, tokenDetail(footer), cost].filter((part) => part !== undefined).join(" · ");
-  return { text: `${short} this turn`, title: withTurnDetails(`This turn: ${long}`, footer) };
+  // 没有用量数据（被打断/出错且没有 token 也没有费用）的轮不画行，即便选了时间项也不造出 0ms / 0 tok 的假行。
+  if (total <= 0 && footer.cost <= 0) return null;
+  const cost = items.has("turn.cost") && footer.cost > 0 ? formatTurnCost(footer.cost) : undefined;
+  const elapsed =
+    items.has("turn.time") && footer.elapsedMs !== null && footer.elapsedMs > 0
+      ? formatDuration(footer.elapsedMs)
+      : undefined;
+  const counted = items.has("turn.tokens");
+  const short = [elapsed, counted ? `${formatTokens(total)} tok` : undefined, cost].filter(
+    (part) => part !== undefined,
+  );
+  if (short.length === 0) return null;
+  const long = [elapsed, counted ? tokenDetail(footer) : undefined, cost].filter((part) => part !== undefined);
+  return {
+    text: `${short.join(" · ")} this turn`,
+    title: withTurnDetails(`This turn: ${long.join(" · ")}`, footer),
+  };
 }
 
 /**

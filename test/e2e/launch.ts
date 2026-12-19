@@ -1,11 +1,10 @@
 // 启动构建产物（先 npm run build）：Playwright 的 _electron.launch。userData 和 omp 的 agent 目录都指到临时目录，
 // 和真实数据隔离：会话索引读的是 PI_CODING_AGENT_DIR，里面只有这里造的假会话，真实 ~/.omp 不会出现在界面里。
-import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { promisify } from "node:util";
+import { pathToFileURL } from "node:url";
 import { _electron as electron, expect, type ElectronApplication, type Locator, type Page } from "@playwright/test";
 import { findOmpOnPath } from "../../src/main/omp/discover.ts";
 import { parseTestOmpOverride } from "../../src/main/omp/launch-args.ts";
@@ -74,17 +73,14 @@ export async function pasteText(input: Locator, text: string): Promise<void> {
 
 /**
  * 像在文件管理器里选中这些文件按 Cmd/Ctrl+C，往系统剪贴板放真实的文件列表。会改系统剪贴板：调用方先拿 `lockClipboard`。
- * Windows：PowerShell 的 Set-Clipboard -LiteralPath（CF_HDROP）。
- * macOS：osascript 的 `set the clipboard to {POSIX file …}`（文件 URL 列表）。mac 分支没有在 mac 上跑过（推测），这台开发机是 Windows。
+ * 用主进程的 ClipboardItem `text/uri-list`（Electron 44）：Windows 映射成 CF_HDROP，macOS 映射成 NSFilenamesPboardType，
+ * 一次粘贴就能在渲染进程的 paste 事件里拿到全部文件（直接写 public.file-url 时 Chromium 只给第一个）。
  */
-export async function copyFilesToClipboard(files: readonly string[]): Promise<void> {
-  if (process.platform === "darwin") {
-    const list = files.map((file) => `POSIX file "${file.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`).join(", ");
-    await promisify(execFile)("osascript", ["-e", `set the clipboard to {${list}}`]);
-    return;
-  }
-  const list = files.map((file) => `'${file.replaceAll("'", "''")}'`).join(",");
-  await promisify(execFile)("powershell", ["-NoProfile", "-Command", `Set-Clipboard -LiteralPath ${list}`]);
+export async function copyFilesToClipboard(app: ElectronApplication, files: readonly string[]): Promise<void> {
+  const uriList = files.map((file) => pathToFileURL(file).href).join("\r\n");
+  await app.evaluate(async ({ clipboard, ClipboardItem }, text) => {
+    await clipboard.write([new ClipboardItem({ "text/uri-list": text })]);
+  }, uriList);
 }
 
 const headerLine = (id: string, cwd: string) =>
@@ -282,7 +278,7 @@ export async function launchApp(
 }
 
 /**
- * 起真实 omp（PATH 上的）+ 临时 agent 目录的应用，等 omp 就绪后打开设置页：1200 宽、按一次 `Control+,`（是开关，多按就关掉）、
+ * 起真实 omp（PATH 上的）+ 临时 agent 目录的应用，等 omp 就绪后打开设置页：1200 宽、按一次主修饰键+`,`（mac 是 `Meta+,`，其他平台 `Control+,`；是开关，多按就关掉）、
  * 等 `settings` 出现；给了 `section` 再点 `settings-nav-<section>`。要查窄窗口就在到了目标页之后再缩到 900：
  * 窄窗口下左侧导航不在，`settings-nav-*` 等到超时。
  * `extraEnv` 照传给 `launchApp`。agent 目录由调用方删（`launchApp` 不管传进来的 agent 目录）；
@@ -313,7 +309,7 @@ export async function launchSettings(
       })
       .toBe("ready");
     await launched.page.setViewportSize({ width: 1200, height: options.height ?? 800 });
-    await launched.page.keyboard.press("Control+,");
+    await launched.page.keyboard.press(process.platform === "darwin" ? "Meta+," : "Control+,");
     await expect(launched.page.getByTestId("settings")).toBeVisible();
     if (options.section !== undefined) await launched.page.getByTestId(`settings-nav-${options.section}`).click();
   } catch (error) {

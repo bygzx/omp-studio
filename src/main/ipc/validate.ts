@@ -128,7 +128,17 @@ export function parseFontSize(value: unknown): number {
 
 /** 任务的思考强度（建任务、切强度）：含 auto（`--thinking auto`、omp 的 ⇧⇥ 循环里都有），不含 inherit（任务没有上一级可继承）。 */
 export function parseThinkingLevel(value: unknown): TaskThinkingLevel {
-  return parseOneOf(value, "thinkingLevel", ["auto", "off", "minimal", "low", "medium", "high", "xhigh", "max"]);
+  return parseOneOf(value, "thinkingLevel", [
+    "auto",
+    "off",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+    "persistent",
+  ]);
 }
 
 export function parseModelKey(value: unknown): ModelKey {

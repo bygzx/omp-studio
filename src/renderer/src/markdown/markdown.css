@@ -341,3 +341,439 @@
 .md-diff-del {
   color: var(--diff-del-fg);
 }
+
+/* md.marks（RichText 范围 mark）：语义样式来自 tsp-t-*，fg 走内联色，fleet 状态按状态色覆盖，字形在文字前。 */
+.md-mark {
+  border-radius: var(--radius-xs);
+  text-decoration-thickness: 1px;
+}
+.md-mark-click {
+  cursor: pointer;
+}
+.md-mark-glyph {
+  display: inline-block;
+  margin-right: 0.18em;
+  font-size: 0.9em;
+}
+.md-mark-fleet[data-status="failed"] {
+  color: var(--tsp-c-error, var(--st-error));
+}
+.md-mark-fleet[data-status="running"] {
+  color: var(--tsp-c-accent, var(--accent));
+}
+.md-mark-fleet[data-status="done"] {
+  color: var(--tsp-c-success, var(--diff-add-fg));
+}
+.md-mark-fleet[data-status="queued"],
+.md-mark-fleet[data-status="stopped"] {
+  color: var(--tsp-c-muted, var(--text-2));
+}
+
+/* mark 的悬停卡片和 expansion 展开：同浮层的磨砂面，挂 body，坐标由 MarkCard 算好。 */
+.md-mark-card {
+  /* 浮层挂在 body 上，不在 .tsp-view 里：补上卡片内容（ch/lines 尺寸）用的 TSP 单位。 */
+  --tsp-cw: 8px;
+  --tsp-lh: calc(var(--fs-xs) * var(--lh-xs));
+  position: fixed;
+  z-index: var(--z-tooltip);
+  max-width: min(78vw, calc(60 * 8px));
+  max-height: min(60vh, 420px);
+  overflow: auto;
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  background: var(--bg-overlay-glass);
+  backdrop-filter: var(--overlay-filter);
+  box-shadow: var(--overlay-edge), var(--shadow-2);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-xs);
+}
+.md-mark-card[role="tooltip"] {
+  pointer-events: auto;
+}
+.md-mark-expansion {
+  margin: 0;
+  max-height: 50vh;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: var(--fs-code-sm);
+  line-height: var(--lh-code);
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* 悬停卡片里的 TspPropNode 树（布局/文字/图片/meter/代码等）。 */
+.md-pn-row,
+.md-pn-col {
+  display: flex;
+  min-width: 0;
+}
+.md-pn-row {
+  flex-direction: row;
+  align-items: flex-start;
+}
+.md-pn-col {
+  flex-direction: column;
+  align-items: stretch;
+}
+.md-pn-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-1-5);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+}
+.md-pn-text {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.md-pn-md .md {
+  font-size: inherit;
+  line-height: inherit;
+}
+.md-pn-code {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+  font-size: var(--fs-code-sm);
+  line-height: var(--lh-code);
+}
+.md-pn-img {
+  display: block;
+  max-width: 100%;
+  border-radius: var(--radius-md);
+  object-fit: contain;
+}
+.md-pn-img-missing {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--bg-sunken);
+  color: var(--text-2);
+}
+.md-pn-meter {
+  height: 6px;
+  min-width: 80px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--bg-sunken);
+}
+.md-pn-meter > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.md-pn-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-2);
+}
+.md-pn-badge {
+  display: inline-block;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-xs);
+  background: var(--bg-sunken);
+  color: var(--text-2);
+}
+.md-pn-kbd {
+  padding: 0 var(--space-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+}
+.md-pn-rule {
+  width: 100%;
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+}
+.md-pn-spacer {
+  min-height: var(--space-2);
+}
+
+/* omp 富文本块（callout / details / tabs / columns / cards / steps / stats / tree / [INFERENCE]）与 path:line 位置。 */
+.md-callout {
+  --md-tone: var(--accent);
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--md-tone);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--md-tone) 8%, transparent);
+}
+.md-callout[data-tone="success"] {
+  --md-tone: var(--diff-add-fg);
+}
+.md-callout[data-tone="violet"] {
+  --md-tone: var(--syn-keyword);
+}
+.md-callout[data-tone="warning"] {
+  --md-tone: var(--st-waiting-text);
+}
+.md-callout[data-tone="error"] {
+  --md-tone: var(--st-error);
+}
+.md-callout[data-tone="teal"] {
+  --md-tone: var(--syn-type);
+}
+.md-callout[data-tone="neutral"] {
+  --md-tone: var(--text-2);
+}
+.md-callout-head {
+  font-weight: var(--fw-strong);
+  color: var(--md-tone);
+}
+.md-callout-body > :first-child {
+  margin-top: var(--space-1);
+}
+.md-callout-body > * + *,
+.md-fold-body > * + *,
+.md-tab-panel > * + *,
+.md-column-body > * + *,
+.md-card-body > * + *,
+.md-step-body > * + *,
+.md-tree-extra > * + * {
+  margin-top: var(--space-2);
+}
+
+.md-fold {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-sunken);
+}
+.md-fold-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-weight: var(--fw-strong);
+  text-align: left;
+  cursor: pointer;
+}
+.md-fold-head:hover {
+  background: var(--bg-hover);
+}
+.md-fold-head:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: -1px;
+}
+.md-fold-chevron {
+  flex: none;
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+}
+.md-fold-body {
+  padding: var(--space-1) var(--space-3) var(--space-3);
+}
+.md-fold-body[hidden] {
+  display: none;
+}
+
+.md-tabs-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.md-tab-btn {
+  padding: var(--space-1) var(--space-3);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  cursor: pointer;
+}
+.md-tab-btn:hover {
+  color: var(--text);
+}
+.md-tab-btn[aria-selected="true"] {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+  font-weight: var(--fw-strong);
+}
+.md-tab-btn:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.md-tab-panel {
+  padding-top: var(--space-2);
+}
+.md-tab-panel[hidden] {
+  display: none;
+}
+
+.md-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-3);
+  align-items: start;
+}
+.md-column {
+  min-width: 0;
+}
+.md-column-head {
+  margin-bottom: var(--space-1);
+  font-weight: var(--fw-strong);
+  color: var(--text-2);
+}
+
+.md-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-3);
+  align-items: stretch;
+}
+.md-card {
+  min-width: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--bg-raised);
+}
+.md-card-head {
+  margin-bottom: var(--space-1);
+  font-weight: var(--fw-strong);
+  color: var(--accent);
+}
+
+.md-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.md-step {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  gap: var(--space-1-5);
+  align-items: baseline;
+}
+.md-step + .md-step {
+  margin-top: var(--space-2);
+}
+.md-step-mark {
+  color: var(--text-2);
+  font-weight: var(--fw-strong);
+}
+.md-step[data-status="done"] .md-step-mark {
+  color: var(--diff-add-fg);
+}
+.md-step[data-status="failed"] .md-step-mark {
+  color: var(--st-error);
+}
+.md-step-n {
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.md-step-body {
+  min-width: 0;
+}
+
+.md-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.md-stat {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1-5);
+  padding: var(--space-1-5) var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--bg-sunken);
+}
+.md-stat-before {
+  color: var(--text-2);
+}
+.md-stat-arrow {
+  color: var(--text-3);
+}
+.md-stat-after {
+  font-weight: var(--fw-strong);
+}
+.md-stat-delta {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.md-stat-label {
+  color: var(--text-2);
+}
+
+.md-tree {
+  font-family: var(--font-mono);
+  font-size: var(--fs-code-sm);
+  line-height: var(--lh-code-sm);
+  overflow-x: auto;
+}
+.md-tree-row {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+}
+.md-tree-branch {
+  flex: none;
+  white-space: pre;
+  color: var(--text-3);
+}
+.md-tree-dir {
+  font-weight: var(--fw-strong);
+}
+.md-tree-extra {
+  margin-left: 4ch;
+  font-family: var(--font-sans);
+  font-size: var(--fs-prose);
+  line-height: var(--lh-prose);
+}
+
+.md-tag {
+  --md-tone: var(--st-waiting-text);
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--space-1);
+  border: 1px solid color-mix(in srgb, var(--md-tone) 45%, transparent);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--md-tone) 14%, transparent);
+  color: var(--md-tone);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-xs);
+  font-weight: var(--fw-medium);
+}
+
+.md-link.md-location {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-xs);
+  background: var(--bg-sunken);
+  text-shadow: none;
+}
+.md-link.md-location:hover {
+  background: var(--accent-soft);
+  text-decoration: underline;
+}
+
+.md-line.md-line-focus {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.md-col-focus {
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--accent) 32%, transparent);
+  outline: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+}

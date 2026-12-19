@@ -27,7 +27,7 @@ import { listModelOptions, readDefaultModel } from "../service/default-model.ts"
 import { readNotifyEnabled, readProjectModelDefaults } from "../ipc/omp-handlers.ts";
 import { listSlashCommands, rememberSlashCommands } from "../service/slash-commands-instance.ts";
 import { projectOmp } from "../service/project-omp-instance.ts";
-import { createWorktree, removeWorktree } from "../git/worktree.ts";
+import { createWorktree, removeWorktree, verifyTaskWorktree } from "../git/worktree.ts";
 import { SetupConsent } from "../git/setup-consent.ts";
 import { TaskPool, type WorktreeOps } from "./task-pool.ts";
 import { pathKey, TaskRegistry } from "./task-registry.ts";
@@ -65,10 +65,11 @@ const worktreeOps: WorktreeOps = {
     });
     return { path: created.path, branch: created.branch, base: created.baseBranch };
   },
+  verify: (project, worktreePath, branch, cwd) => verifyTaskWorktree(project.path, worktreePath, branch, cwd),
   // 斜杠菜单在这个 worktree（或其子目录）里起过项目 rpc-ui 的话，它的 cwd 占着目录：先关掉再删。
-  remove: async (project, worktreePath, branch) => {
+  remove: async (project, worktreePath, branch, cwd) => {
     await projectOmp.closeUnder(worktreePath);
-    await removeWorktree(project.path, worktreePath, branch);
+    await removeWorktree(project.path, worktreePath, branch, { cwd });
   },
 };
 

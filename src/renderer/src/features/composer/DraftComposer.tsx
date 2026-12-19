@@ -17,9 +17,10 @@ import { blockWorktree, ensureSetupApproved, getWorktreeDraft, setWorktreeOn } f
 import { handOverDraftTerminal, withDraftHandover } from "../terminal/index.ts";
 import { ApprovalChip } from "./ApprovalChip.tsx";
 import { buildSubmission, historyText, slotsToNames, viewToText } from "./composer-tokens.ts";
-import { recordHistory } from "./history-store.ts";
+import { recordHistory, replaceHistory } from "./history-store.ts";
+import { mayContainSecret, redactSecretCandidates } from "../../../../shared/tsp/secret-paste.ts";
 import { ComposerInput, keepFieldFocus } from "./ComposerInput.tsx";
-import { clearDraft, getDraft, restoreDraft, setDraftText, useDraft } from "./draft-store.ts";
+import { clearDraft, flushDraft, getDraft, restoreDraft, setDraftText, useDraft } from "./draft-store.ts";
 import { ModelChip } from "./ModelChip.tsx";
 import { decideEnter } from "./send-logic.ts";
 import { SendStop } from "./SendStop.tsx";
@@ -134,20 +135,29 @@ export function DraftComposer({ project }: { project: Project | null }) {
       await selectTask(task.id);
       // 主进程没有项目变更事件：新加的 chats 项目要重新取列表，侧栏才有它的分组。
       if (projectId === null) void refreshProjects();
+      // 发送期间草稿由任务接管：先把旧草稿清掉并落盘（凭据候选也不留在 drafts.json），失败 / 取消时放回任务草稿。
+      const history = historyText(current);
+      const candidate = mayContainSecret(history);
+      const recorded = candidate ? redactSecretCandidates(history) : history;
+      // 第一句话也进项目的输入历史（任务里 ↑ / Ctrl+R 能翻到）；图片、文件占位符不记；候选先落占位。
+      recordHistory(target, history, { redactSecrets: candidate });
+      clearDraft(key);
+      flushDraft(key);
       try {
-        await window.studio.sendPrompt(task.id, {
+        const result = await window.studio.sendPrompt(task.id, {
           text,
           ...(submission.images.length > 0 ? { images: submission.images } : {}),
           ...(submission.files.length > 0 ? { fileIds: submission.files.map((file) => file.id) } : {}),
           whenBusy: "steer",
         });
+        if (candidate && !result.protected) replaceHistory(target, recorded, history);
       } catch (error) {
         if (recordFirstPrompt) clearFirstPrompt(task.id);
+        restoreDraft(task.id, current);
+        flushDraft(task.id);
+        if (error instanceof Error && error.message.startsWith("secret_cancelled")) return;
         throw error;
       }
-      // 第一句话也进项目的输入历史（任务里 ↑ / Ctrl+R 能翻到）；图片、文件占位符不记。
-      recordHistory(target, historyText(current));
-      clearDraft(key);
       clearDraftModelChoice(key);
       if (projectId !== null) setWorktreeOn(projectId, false);
     } catch (error) {

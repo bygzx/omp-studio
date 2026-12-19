@@ -6,6 +6,7 @@ import {
   MAX_INDEXED_FILES,
   MAX_RESULTS,
   ProjectFileIndex,
+  indexEntries,
   indexFiles,
   matchProjectFiles,
   parseFileQuery,
@@ -63,6 +64,62 @@ describe("matchProjectFiles：匹配和排序", () => {
   });
 });
 
+describe("indexEntries：目录候选", () => {
+  const entries = indexEntries(["src/main/index.ts", "src/renderer/App.tsx", "README.md", "docs/design/spec.md"]);
+  it("目录从文件路径推出，带结尾 /，同一个目录只留一条", () => {
+    expect(
+      entries
+        .filter((entry) => entry.path.endsWith("/"))
+        .map((entry) => entry.path)
+        .sort(),
+    ).toEqual(["docs/", "docs/design/", "src/", "src/main/", "src/renderer/"]);
+  });
+  it("目录和文件一起匹配；同档时浅的目录排在文件前，便于继续下钻", () => {
+    expect(matchProjectFiles(entries, "renderer")).toEqual(["src/renderer/", "src/renderer/App.tsx"]);
+    expect(matchProjectFiles(entries, "src/re")[0]).toBe("src/renderer/");
+    expect(matchProjectFiles(entries, "design")).toEqual(["docs/design/", "docs/design/spec.md"]);
+  });
+  it("名字带空格的深层文件按文件名也能匹配", () => {
+    const file = "backlog/docs/train/doc-1 - 话术训练独立模块数据模型与报告开发参考.md";
+    expect(matchProjectFiles(indexEntries([file]), "doc-1")).toEqual([file]);
+  });
+});
+
+describe("ProjectFileIndex：@ 的目录列表", () => {
+  let root = "";
+  afterEach(async () => {
+    if (root) await rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  });
+
+  it("裸查询列根目录：目录在前、只藏 .git，被忽略的 node_modules 和名字带空格的也列出", async () => {
+    root = await mkdtemp(path.join(tmpdir(), "files-list-"));
+    await mkdir(path.join(root, "node_modules", "pkg"), { recursive: true });
+    await mkdir(path.join(root, "src"));
+    await mkdir(path.join(root, ".git"));
+    await mkdir(path.join(root, "my dir"));
+    await writeFile(path.join(root, "a.ts"), "");
+    await writeFile(path.join(root, "my file.ts"), "");
+    await writeFile(path.join(root, "my dir", "x.ts"), "");
+    await writeFile(path.join(root, "src", "b.ts"), "");
+    await writeFile(path.join(root, ".git", "HEAD"), "");
+    const index = new ProjectFileIndex();
+    expect(await index.search(root, "")).toEqual(["my dir/", "node_modules/", "src/", "a.ts", "my file.ts"]);
+    expect(await index.search(root, "my dir/")).toEqual(["my dir/x.ts"]);
+    expect(await index.search(root, "my file")).toEqual(["my file.ts"]);
+    expect(await index.search(root, "src/")).toEqual(["src/b.ts"]);
+  });
+
+  it("以 / 结尾的目录不存在时按整条路径搜索引；深层文件仍能用查询词找到", async () => {
+    root = await mkdtemp(path.join(tmpdir(), "files-list-"));
+    await mkdir(path.join(root, "x", "nested"), { recursive: true });
+    await writeFile(path.join(root, "x", "nested", "a.ts"), "");
+    const index = new ProjectFileIndex();
+    expect(await index.search(root, "nested/")).toEqual(["x/nested/", "x/nested/a.ts"]);
+    expect(await index.search(root, "a.")).toEqual(["x/nested/a.ts"]);
+    expect(await index.search(root, "./")).toEqual(["x/"]);
+  });
+});
+
 describe("ProjectFileIndex：缓存和上限", () => {
   it("索引条数截到 MAX_INDEXED_FILES，返回条数不超过 MAX_RESULTS，不含绝对路径", async () => {
     const index = new ProjectFileIndex(async () =>
@@ -101,7 +158,7 @@ describe("walkFiles：没有 git 时的遍历", () => {
   afterEach(async () => {
     if (root) await rm(root, { recursive: true, force: true });
   });
-  it("跳过 node_modules 和 .git、不收含空白的路径、不跟随符号链接、尊重上限，只给相对路径", async () => {
+  it("跳过 node_modules 和 .git、保留带空格的路径、不跟随符号链接、尊重上限，只给相对路径", async () => {
     root = await mkdtemp(path.join(tmpdir(), "files-walk-"));
     await mkdir(path.join(root, "src"));
     await mkdir(path.join(root, "node_modules", "pkg"), { recursive: true });
@@ -116,7 +173,7 @@ describe("walkFiles：没有 git 时的遍历", () => {
     await symlink(outside, path.join(root, "link"), "junction").catch(() => {});
     try {
       const files = await walkFiles(root);
-      expect(files.sort()).toEqual(["a.ts", "src/b.ts"]);
+      expect(files.sort()).toEqual(["a.ts", "my file.ts", "src/b.ts"]);
       expect(await walkFiles(root, 1)).toHaveLength(1);
     } finally {
       await rm(outside, { recursive: true, force: true });

@@ -1,5 +1,5 @@
 // 剪贴板的端到端：在输入框里粘贴资源管理器复制的文件 → 插入路径（preload 取路径）；对话里鼠标选中文字 → 自动复制（设置项可关），
-// 输入框里选中不动剪贴板。Windows 用 PowerShell 的 Set-Clipboard -LiteralPath 放真实的文件列表（CF_HDROP），mac 用 osascript（见 launch.ts 的 copyFilesToClipboard）。
+// 输入框里选中不动剪贴板。用主进程 ClipboardItem 的 text/uri-list 放真实的文件列表（见 launch.ts 的 copyFilesToClipboard）。
 // 测试会改系统剪贴板，结束时恢复原来的文字内容（文件列表等其它格式恢复不了）。每个用例从读原内容到恢复都拿着剪贴板锁（launch.ts 的 lockClipboard）。
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -111,7 +111,7 @@ test("粘贴文件：普通文件变成附件卡片和 #N 芯片，文件夹插�
 
     const input = page.getByTestId("composer-input");
     await input.fill("看看 ");
-    await copyFiles([spaced, plain]);
+    await copyFiles(launched.app, [spaced, plain]);
     await input.focus();
     await page.keyboard.press("End");
     await page.keyboard.press(`${mod}+V`);
@@ -128,7 +128,7 @@ test("粘贴文件：普通文件变成附件卡片和 #N 芯片，文件夹插�
     // 文件夹不是附件：和终端里一样插入路径，临时目录名里有空格，所以加引号；走输入框自己的编辑，Ctrl+Z 能撤回。
     await input.fill("看看 ");
     await expect(cards).toHaveCount(0);
-    await copyFiles([work]);
+    await copyFiles(launched.app, [work]);
     await input.focus();
     await page.keyboard.press("End");
     await page.keyboard.press(`${mod}+V`);

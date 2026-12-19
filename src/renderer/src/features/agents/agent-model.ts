@@ -1,6 +1,25 @@
-// 子代理面板的纯展示逻辑：状态的显示映射、列表比较、哪些操作可用。
+// 子代理面板的纯展示逻辑：状态的显示映射、列表比较、哪些操作可用、身份块取色。
 import type { MessageKey } from "../../../../shared/i18n/index.ts";
 import { isAgentActive, type AgentStatus, type HubAgent } from "../../../../shared/tsp/agent-hub.ts";
+
+/** 身份块底色索引（1–6，对应 `--chart-1…6`）：按名字 hash 稳定取色，同名永远同一色，空名回退 1。 */
+export function agentHue(name: string): 1 | 2 | 3 | 4 | 5 | 6 {
+  const key = name.trim();
+  if (key === "") return 1;
+  let hash = 2166136261;
+  for (let i = 0; i < key.length; i++) {
+    hash ^= key.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const hue = ((hash >>> 0) % 6) + 1;
+  return hue as 1 | 2 | 3 | 4 | 5 | 6;
+}
+
+/** 身份块字形：名字首字符大写（非拉丁按原字符）；空名回退 `?`。 */
+export function agentInitial(name: string): string {
+  const first = Array.from(name.trim())[0];
+  return first === undefined ? "?" : first.toUpperCase();
+}
 
 const STATUS_KEY: Record<AgentStatus, MessageKey> = {
   pending: "agents.statusPending",
@@ -13,14 +32,6 @@ const STATUS_KEY: Record<AgentStatus, MessageKey> = {
 };
 
 export const statusKey = (status: AgentStatus): MessageKey => STATUS_KEY[status];
-
-/** 状态点样式（agents.css 的 .agents-dot）：运行 / 等待 = 呼吸点，失败 = 红，被结束 = 虚线，其余 = 空心。 */
-export function dotStatus(status: AgentStatus): "running" | "failed" | "aborted" | "completed" {
-  if (status === "running" || status === "pending") return "running";
-  if (status === "failed") return "failed";
-  if (status === "aborted") return "aborted";
-  return "completed";
-}
 
 /** 列表里的排序：运行中的在前，其余保持文档里的顺序。 */
 export function sortAgents(agents: readonly HubAgent[]): HubAgent[] {

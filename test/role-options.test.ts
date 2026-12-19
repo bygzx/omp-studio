@@ -5,6 +5,7 @@ import { roleKinds } from "../src/renderer/src/features/composer/model-groups.ts
 import {
   candidatesOfKinds,
   chainKinds,
+  levelsOfSelector,
   sourcesReady,
   type ModelSources,
 } from "../src/renderer/src/features/settings/role-options.ts";
@@ -68,6 +69,20 @@ describe("角色的候选模型", () => {
     expect(sourcesReady(roleKinds("web"), partial)).toBe(false);
     expect(sourcesReady(roleKinds("tiny"), { chat: null, runners: sources.runners })).toBe(false);
     expect(sourcesReady(roleKinds("web"), { chat: null, runners: sources.runners })).toBe(true);
+  });
+
+  it("角色档位下拉：模型声明 persistent 时才列出它", () => {
+    const reasoning = (thinkingEfforts: ModelOption["thinkingEfforts"]): ModelSources => ({
+      chat: [{ ...chat("openai", "gpt-5", "GPT-5"), reasoning: true, thinkingEfforts }],
+      runners: [],
+    });
+    expect(levelsOfSelector("openai/gpt-5", reasoning(["low", "high", "persistent"]))).toEqual([
+      "auto",
+      "low",
+      "high",
+      "persistent",
+    ]);
+    expect(levelsOfSelector("openai/gpt-5", reasoning(["low", "high"]))).toEqual(["auto", "low", "high"]);
   });
 
   it("备用链的 key：角色按角色；具体模型按它的类别；provider/* 按那个 provider 有的全部类别；认不出来的当对话模型", () => {

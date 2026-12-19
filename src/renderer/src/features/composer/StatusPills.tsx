@@ -10,15 +10,24 @@ import { createPortal } from "react-dom";
 import type { TaskId } from "../../../../shared/ipc.ts";
 import { deriveJobTiles, JOB_HUD_NODES, sameJobTiles, type JobTile } from "../../../../shared/tsp/jobs.ts";
 import { useT } from "../../i18n/use-t.ts";
-import { Bolt, Users } from "../../icons.tsx";
+import { Bolt, Code, Plug, Terminal, Users } from "../../icons.tsx";
 import { reportOmpError } from "../../ui/errors.ts";
 import { keyboardFocused } from "../../ui/input-modality.ts";
 import { usePresence, type ExitProps } from "../../ui/presence.ts";
 import { toggleAgentsPanel, useAgentsPanel } from "../agents/index.ts";
 import { MeterView } from "../tsp/nodes/motion.tsx";
 import { useTspDerived } from "../tsp/tsp-store.ts";
+import { jobTypeIcon } from "./job-type-icon.ts";
 import { openTspJobs } from "./tsp-jobs-store.ts";
 import type { Job } from "../../../../shared/ui/jobs.ts";
+
+/** 作业类型图标块用的现有图标组件（名字由 job-type-icon.ts 的纯函数给）。 */
+const JOB_TYPE_ICONS = { terminal: Terminal, code: Code, users: Users, plug: Plug } as const;
+
+function JobTypeIcon({ type }: { type: string }) {
+  const Icon = JOB_TYPE_ICONS[jobTypeIcon(type)];
+  return <Icon size={15} />;
+}
 
 /** 和 ⓘ 说明（ui/InfoTip.tsx）一样的悬停延迟。 */
 const CARD_DELAY_MS = 250;
@@ -172,24 +181,29 @@ function JobsCard({
         const tile = tiles.find((candidate) => candidate.id === job.id);
         return (
           <div key={job.id} className="jobs-card-tile" data-testid="jobs-card-tile" data-job-id={job.id}>
-            <div className="jobs-card-head">
-              <span className="jobs-card-name">{tile?.title || job.label || job.id}</span>
-              <span className="jobs-card-type" data-testid="jobs-card-type" data-type={job.type}>
-                {job.type}
-              </span>
-              <span className="jobs-card-id">{job.id}</span>
-            </div>
-            {tile !== undefined && tile.meter !== null && (
-              <div className="jobs-card-progress">
-                <MeterView p={{ value: tile.meter }} />
-                {tile.figure !== "" && <span className="jobs-card-figure">{tile.figure}</span>}
+            <span className="jobs-card-icon" aria-hidden="true">
+              <JobTypeIcon type={job.type} />
+            </span>
+            <div className="jobs-card-main">
+              <div className="jobs-card-head">
+                <span className="jobs-card-name">{tile?.title || job.label || job.id}</span>
+                <span className="jobs-card-type" data-testid="jobs-card-type" data-type={job.type}>
+                  {job.type}
+                </span>
+                <span className="jobs-card-id">{job.id}</span>
               </div>
-            )}
-            {tile?.notes.map((note, index) => (
-              <p key={index} className="jobs-card-note">
-                {note}
-              </p>
-            ))}
+              {tile !== undefined && tile.meter !== null && (
+                <div className="jobs-card-progress">
+                  <MeterView p={{ value: tile.meter }} />
+                  {tile.figure !== "" && <span className="jobs-card-figure">{tile.figure}</span>}
+                </div>
+              )}
+              {tile?.notes.map((note, index) => (
+                <p key={index} className="jobs-card-note">
+                  {note}
+                </p>
+              ))}
+            </div>
           </div>
         );
       })}

@@ -1,7 +1,14 @@
 // toolRuns（shared/tsp/tool-runs.ts）：main 里连续的工具调用切成一组。
 import { describe, expect, it } from "vitest";
 import { applyMessage, createDocument, type DocSurface } from "../src/shared/tsp/document.ts";
-import { runOpen, sameToolRuns, toolRuns, type RunTool, type ToolRun } from "../src/shared/tsp/tool-runs.ts";
+import {
+  runOpen,
+  sameToolRuns,
+  toolEndStatus,
+  toolRuns,
+  type RunTool,
+  type ToolRun,
+} from "../src/shared/tsp/tool-runs.ts";
 import { MAX_KIND_TARGETS, MAX_RUN_KINDS, toolRunHead } from "../src/renderer/src/features/tsp/tool-run-head.ts";
 import { loadTspFixture, tspDocMessages } from "./tsp-fixtures.ts";
 
@@ -124,6 +131,16 @@ describe("toolRunHead：组头每种工具做了什么、整组用时、悬停�
     const read = (target: string): RunTool => ({ ...tool("read", 1), target });
     const head = toolRunHead(runOf([read("a.py"), read("b.py"), read("a.py"), read("c.py"), read("d.py")]));
     expect(head.kinds).toEqual([{ name: "read", count: 5, label: "a.py, b.py +2" }]);
+  });
+
+  it("toolEndStatus：expired 视为已结束（done），进程不在时运行中画成 cancelled，其它状态不变", () => {
+    expect(toolEndStatus("running", true, false)).toBe("done");
+    expect(toolEndStatus("pending", true, false)).toBe("done");
+    expect(toolEndStatus("running", false, true)).toBe("cancelled");
+    expect(toolEndStatus("pending", false, true)).toBe("cancelled");
+    expect(toolEndStatus("done", false, false)).toBe("done");
+    expect(toolEndStatus("error", true, true)).toBe("error");
+    expect(toolEndStatus("cancelled", false, true)).toBe("cancelled");
   });
 
   it("卡片的 took、标题、目标变了，sameToolRuns 认为不同（组头要重画）", () => {

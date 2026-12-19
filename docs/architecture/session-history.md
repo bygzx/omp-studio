@@ -137,6 +137,15 @@ omp 的 TSP 输入框卡片只给费用。token 分项和请求数由 `TspRunner
 - **叶子**照 omp 回放（`session-entries.ts` `resolveSessionLeafId`）：最后一条带 `activeLeafId` 就取它（`null` 为没有叶子；指向的记录不在时取最后一条不带 `activeLeafId` 的），否则取最后一条本身。直接取最后一条会在它是迟到的用量时截短当前分支。
 - **窗口**：最近一次压缩之后有 `/clear` 留下的 `reset_boundary` 就从它之后起；否则从最近一次压缩的 `firstKeptEntryId` 起，再往前带上紧挨着的非消息记录。assistant 消息用同一个窗口。`whole`（含压缩前的合计）只在压缩过时给。
 - **没跟**：get_session_stats 还加上 `task` 工具结果里子代理的用量（studio 的费用段把子代理单独写）；恢复会话时 omp 重建对话会去掉没有结果的工具调用、丢掉以 error / aborted 结束的 assistant 消息，这些消息的用量 omp 恢复后不算，studio 算。
+  - **AI credits 与缺失计量（omp 19.8.0 实测，2026-12-18：真实 omp 19.8.0 + 临时 agent 目录 + 本地假 billing 服务，RPC `get_session_stats` 与会话文件对照）**：
+  - 单位：nano-AIU，1 AIU = 1e9 nano-AIU = 1 AI credit = $0.01。
+  - RPC：`get_session_stats` 返回的 `data.aiu` 是 `SessionAiu { nano, unknownCalls }`（`unknownCalls` > 0 表示有调用声明了 billing frame 却没到，数值是下限）；`data.tokensMissingCalls` 只在有缺失 token 的调用时出现；真实响应还带可选的 `data.sessionFile`。只上报 0 时（实测会话文件里 `aiu: { nano: 0 }`）RPC 省略 `aiu`，studio 同样不生成虚假 0。**RPC 的 `aiu` 含子代理树**（omp 从 registry 汇总各子代理会话的用量），会话文件只含当前会话自己的调用。
+  - 会话文件：assistant 消息的 `message.usage` 和 `model_usage` 条目的 `usage` 里直接带 `aiu?: { nano, nanoByType? }`、`aiuMissing?: boolean`、`tokensMissing?: boolean`（omp 19.8.0 的 `session/aiu-billing.ts`、`session/session-entries.ts`）。`nanoByType` 可省略（实测 anthropic-messages 帧有、run-nano 的 285520000 没有），studio 只读 `nano`。
+  - **`task` 工具结果 `details.usage` 没有 AIU/缺失字段**，实测只有 `input/output/cacheRead/cacheWrite/totalTokens/reasoningTokens/cost`（和子代理自身转录里调用的重复汇总）；子代理的 AIU 在它自己的会话文件（`sessions/<...>/<id>/<name>.jsonl`，`parentSession` 指向主会话）里，并由 RPC 树汇总。studio 的 `SessionUsageAccumulator` 只累计当前分支窗口内自己的 assistant 消息和 `model_usage`，忽略 toolResult（否则和子代理自己的转录重复计数；`session-aiu-credits.test.ts` 同样不计），按模型汇总和会话合计一致；`unknownCalls` 来自 `aiuMissing`，`tokensMissingCalls` 来自 `tokensMissing`。
+  - **两条互斥路径**：`tokensMissing` 只出现在 Kiro 路径（实测 `provider: "kiro-fake"`, `api: "kiro-api"`, token 全 0, `tokensMissing: true`, 无 `aiu`）；`aiu` / `aiuMissing` 只出现在 Copilot billing frame 路径（`provider: "github-copilot"`, `api: "anthropic-messages"` 或 `"openai-responses"`）。19.8 同一消息不会同时带 `tokensMissing` 和 `aiu`。
+  - 展示口径：没有 `aiu` / `aiuMissing` 的旧转录或不上报 billing frame 的账号不生成 `aiu` 字段，界面不显示虚假 0；只上报 0 也按 omp `sessionAiu` 视为没有。`unknownCalls > 0` 时 AI credits 末尾加 `+` 并提示下限；`tokensMissingCalls > 0` 时明确提示 token 和美元可能少算。`whole`（压缩过时）同样带压缩前的 `aiu` / `tokensMissingCalls`。
+  - 样本：`fixtures/omp-session/aiu-19-8.jsonl` 和 `fixtures/rpc/session-stats-aiu-19-8.ndjson` 是**合成结构样本，不是真实抓包**；逐字段组合按上面的 19.8 实测准备（会话样本混排 Copilot AIU/aiuMissing、非 billing 的 anthropic、Kiro tokensMissing、无 AIU 的 task details；RPC 样本带可选 `sessionFile`），meta 行已标注 synthetic / NOT a real capture。
+  - 剩余限制：没有直接实测“同一会话里既有 Kiro 又有 Copilot 调用”的混合会话（两个 fixture 里的跨 provider 混排是合成组合，单条消息的字段组合均来自实测）；`model_usage` 用 gpt-5.5 的 `aiu` 是按其 responses 用量同形组合（实测 `model_usage` 的 AIU 是 sonnet 标题/预测调用）；studio 从会话文件读自己的 AIU，有子代理的会话不会把子代理 AIU 算进主会话（RPC 树汇总口径不同，需分别展示）。
 
 实测（omp 18.18.5，会话副本 `omp --mode rpc --resume <副本>` 只发 `get_session_stats`，原文件只读）：三个带 `model_usage` 的会话 token 分项和费用逐项相等（含分支上 / 不在分支上的用量、压缩两次的会话）；一个 `/clear` 过的会话只差一条内容全是没有结果的工具调用的 assistant 消息（上面"没跟"的第二条）。
 
@@ -148,6 +157,6 @@ omp 的 TSP 输入框卡片只给费用。token 分项和请求数由 `TspRunner
 
 ### 测试
 
-`test/session-stats.test.ts`（临时 `stats.db` 夹具，表结构抄自 omp）、`session-info-files.test.ts`（置顶、会话头）、`session-share.test.ts`（分享输出、假 omp）、`session-trace.test.ts`、`tsp-error-turn.test.ts`（逐帧回放）、`session-usage.test.ts`、`session-files.test.ts`（任务和用量共用一个读取器）、`session-index.test.ts`（pinned）、`sidebar-model.test.ts`（置顶排序）。
+`test/session-stats.test.ts`（临时 `stats.db` 夹具，表结构抄自 omp）、`session-info-files.test.ts`（置顶、会话头）、`session-share.test.ts`（分享输出、假 omp）、`session-trace.test.ts`、`tsp-error-turn.test.ts`（逐帧回放）、`session-usage.test.ts`、`session-aiu.test.ts`（AIU / aiuMissing / tokensMissing、主/子会话不重复计数、19.8 会话与 RPC 样本解析）、`aiu-ui.test.ts`（ModelBreakdown / UsageDialog 的 AIU 与缺失提示静态渲染）、`session-files.test.ts`（任务和用量共用一个读取器）、`session-index.test.ts`（pinned）、`sidebar-model.test.ts`（置顶排序）。
 
 没有在真实 omp 里验证 TSP `/retry` 经 `runQuietCommand` 的端到端。

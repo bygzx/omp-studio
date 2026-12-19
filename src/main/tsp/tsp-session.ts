@@ -59,10 +59,15 @@ const MAX_BLOB_BYTES = 16 * 1024 * 1024;
  * - `reduce-motion`：hello 的 `reduceMotion` 和 `motion` 事件（`setAppearance`；`theme` 事件不需要特性）。
  * - `scroll`：omp 的面板（报告弹窗正文、审批详情）收到翻页键后发 `scroll` 操作，由终端滚节点所在的容器
  *   （document.ts 记下、TspView 的 useScrollOps 执行；不声明时 omp 什么都不发，键按了没反应）。
+ * - `jobs`：omp 19.8 起 dock 的逐作业行 `omp.hud.jobs`（`omp.hud.job`：id、命令、已运行时间；旧版只有 hud 胶囊的作业总数）。
+ *   不声明时 19.8 的 `omp.hud.seg` title 第一行只剩 `"N jobs running  /jobs"`（没有逐作业行），运行中的作业 id / 名称拿不到；
+ *   声明后 omp 照常发 `omp.hud.seg` 的总数，同时下发 dock 行；studio 从 shared/tsp/jobs.ts 读这些行更新药丸和
+ *   `jobs.open=<id>` / `jobs.cancel=<id>`，原生行在 tsp.css 里隐藏（studio 药丸取代它们），缩略终端（console.*）仍显示。
  * 不声明：`aside`（prefs 贴在面板旁边）、`styles`（`s` 消息：程序自带 CSS 不支持）、`flow`（flow surface）、
+ * `live-audio`（live-offer/answer 等音视频查询）、`window`（picker 只按窗口下发项目）、
  * `program-palette`（`t` 调色板消息，omp 18.14 已从协议删掉；更早的 omp 不看这个特性照发，按未知动词忽略）。
  */
-const TSP_TERMINAL_FEATURES = ["blobs", "settle", "adopt", "dock", "reduce-motion", "scroll"] as const;
+const TSP_TERMINAL_FEATURES = ["blobs", "settle", "adopt", "dock", "reduce-motion", "scroll", "jobs"] as const;
 /**
  * hello 回复的 `kinds`：TSP_KINDS 里我们有组件的那些。omp 只给声明过的种类发新节点，没声明就退回旧的画法：
  * - `json`（omp 18.14，可折叠的 JSON 树）：不声明时 omp 把工具参数、结果里的 JSON 画成普通的 tree / 文字行（`cx.supports("json")`）。
@@ -73,9 +78,12 @@ const TSP_TERMINAL_FEATURES = ["blobs", "settle", "adopt", "dock", "reduce-motio
  * - `doc`（omp 19）：计划评审里可评论、可编辑的 Markdown，nodes/doc.tsx 画。
  * - `web`（omp 19）：回复里单独一行的 `<iframe src>` 发成 `web` 节点（omp 看 `supports("web")`，否则只是一行说明文字），nodes/web.tsx 画
  *   （沙箱 iframe，安全规则见 docs/architecture/security.md「回答里的内嵌网页」）。
+ * - `attachment`（omp 19.8）：omp 的附件卡（带 actions 列表）；通用 fallback 读不到它的 name/path，误声明会画成空白，
+ *   在写组件前继续走 omp 的旧形状（一串文字）。
+ * - `el`（omp 19.8）：程序自带样式表驱动的元素（需要 `styles` feature）；studio 不声明 `styles`，也不渲染它。
  * 拷新版 tsp.generated.ts 时新种类默认会被声明：先排除，写了组件再放开；出问题时把种类加回这里，omp 就退回旧形状。
  */
-const UNSUPPORTED_KINDS: ReadonlySet<string> = new Set(["json"]);
+const UNSUPPORTED_KINDS: ReadonlySet<string> = new Set(["json", "attachment", "el"]);
 const TSP_DECLARED_KINDS = TSP_KINDS.filter((kind) => !UNSUPPORTED_KINDS.has(kind));
 
 /** 一个伪终端。和 node-pty 的 IPty 结构兼容（onData 在 `encoding: null` 时给 Buffer）。 */
@@ -216,6 +224,8 @@ export class TspSession {
   #hasExited = false;
   #cols: number;
   #textTail = "";
+  /** omp 在 hello 查询里报的版本（`ver`）；旧版 / 测试没报时为 null。 */
+  #ompVersion: string | null = null;
   /** 最近一次告诉 omp 的外观（hello 回复和之后的 theme / motion 事件）。 */
   #appearance: { dark: boolean; reduceMotion: boolean };
   /** 本块数据里每个 surface 最高的帧号：块处理完回一次 ack（规范：ack 覆盖此前所有帧）。 */
@@ -264,6 +274,11 @@ export class TspSession {
   /** 权威文档（只读用；状态推导）。 */
   get document(): TspDocument {
     return this.#doc;
+  }
+
+  /** omp 在 hello 查询里报的版本；没报或还没握手时为 null。 */
+  get ompVersion(): string | null {
+    return this.#ompVersion;
   }
 
   /** hello 已回复。进程在此之前退出或握手超时时 reject。 */
@@ -471,6 +486,7 @@ export class TspSession {
         log.warn("tsp session: hello does not list protocol version 1", { versions });
         return;
       }
+      if (typeof query["ver"] === "string" && query["ver"].trim() !== "") this.#ompVersion = query["ver"].trim();
       this.#sendReply({
         r: "hello",
         v: TSP_VERSION,

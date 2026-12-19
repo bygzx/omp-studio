@@ -5,8 +5,11 @@
 // 最后是最近一年的每日用量热力图（不带小标题），格子按花费着色，悬停给金额和请求数。
 // 放不下时只有中间的账号额度自己滚（OverlayScrollbar），汇总条和热力图不动（2026-11-10 仓库所有者定）；读取失败的提示钉在滚动区上面。
 // 数据在 usage-store（omp usage --json / stats.db）：打开时额度读 omp 的缓存，热力图还没有数据时才读；点 ↻ 先让 omp 清掉额度缓存（omp usage invalidate）再重读，热力图也重读。
+// 会话自己记录的 AI credits 和缺失计量（tokensMissing）来自 TaskState.sessionUsage（会话文件），只在有内容时多一块；
+// 没有 aiu 字段的账号不出现虚假 0。
 import { useEffect, useRef } from "react";
 import type { TFunction } from "../../../../shared/i18n/index.ts";
+import type { TaskState } from "../../../../shared/ipc.ts";
 import { quotaFetchedAt } from "../../../../shared/ui/usage-summary.ts";
 import { Restart } from "../../icons.tsx";
 import { useT } from "../../i18n/use-t.ts";
@@ -16,6 +19,7 @@ import { OverlayScrollbar } from "../../ui/OverlayScrollbar.tsx";
 import { explainError } from "../../ui/errors.ts";
 import { useOpenKey, usePresence } from "../../ui/presence.ts";
 import { useNow } from "../conversation/use-now.ts";
+import { formatAiuCredits } from "./usage-format.ts";
 import { loadHeatmap, loadQuota, useUsageHeatmap, useUsageQuota } from "./usage-store.ts";
 import { HeatmapView, QuotaBlock, SummaryStrip, UnavailableRow } from "./usage-views.tsx";
 
@@ -43,6 +47,47 @@ function Summary() {
   return (
     <section className="qm-panel">
       <SummaryStrip quota={quota.data} heatmap={database} />
+    </section>
+  );
+}
+
+/**
+ * 本会话的 AI credits 和缺失计量：有 AIU 才显示数值（unknownCalls > 0 加 + 并写下限说明），
+ * 有 tokensMissingCalls 才提示 token 和美元可能少算；两者都没有时不占位置。
+ */
+export function SessionUsagePanel({ usage }: { usage: TaskState["sessionUsage"] }) {
+  const t = useT();
+  if (usage === null) return null;
+  const aiu = usage.aiu;
+  const tokensMissingCalls = usage.tokensMissingCalls ?? 0;
+  if (aiu === undefined && tokensMissingCalls === 0) return null;
+  return (
+    <section className="qm-panel" data-testid="usage-session">
+      {aiu !== undefined && (
+        <div
+          className="ctx-head"
+          data-testid="usage-session-aiu"
+          data-lower-bound={aiu.unknownCalls > 0 || undefined}
+          title={
+            aiu.unknownCalls > 0
+              ? t("usage.session.aiuLowerBound", { count: aiu.unknownCalls })
+              : t("usage.session.aiuTip")
+          }
+        >
+          <span>{t("usage.session.aiu")}</span>
+          <span className="ctx-num">{formatAiuCredits(aiu)}</span>
+        </div>
+      )}
+      {aiu !== undefined && aiu.unknownCalls > 0 && (
+        <p className="ctx-note" data-testid="usage-session-aiu-lower">
+          {t("usage.session.aiuLowerBound", { count: aiu.unknownCalls })}
+        </p>
+      )}
+      {tokensMissingCalls > 0 && (
+        <p className="ctx-note" data-testid="usage-session-tokens-missing">
+          {t("usage.session.tokensMissing", { count: tokensMissingCalls })}
+        </p>
+      )}
     </section>
   );
 }
@@ -143,11 +188,13 @@ function Quota({
 function UsageDialogBody({
   provider,
   credentialPins,
+  usage,
   open,
   onClose,
 }: {
   provider: string | null;
   credentialPins: Readonly<Record<string, string>>;
+  usage: TaskState["sessionUsage"];
   open: boolean;
   onClose: () => void;
 }) {
@@ -194,6 +241,7 @@ function UsageDialogBody({
     >
       <div className="qm">
         <Summary />
+        <SessionUsagePanel usage={usage} />
         <Quota provider={provider} credentialPins={credentialPins} />
         <section className="qm-panel" data-testid="heatmap-section">
           <DailyUsage />
@@ -207,6 +255,8 @@ function UsageDialogBody({
 export function UsageDialog(props: {
   provider: string | null;
   credentialPins: Readonly<Record<string, string>>;
+  /** 任务的本会话用量（TaskState.sessionUsage）；草稿为 null。 */
+  usage: TaskState["sessionUsage"];
   open: boolean;
   onClose: () => void;
 }) {

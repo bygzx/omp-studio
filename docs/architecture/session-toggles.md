@@ -13,11 +13,11 @@
 | `/browser` | "Browser mode: visible"；`/browser status` → usage 文字（不是状态查询） | `/browser visible\|headless` |
 | `/prewalk` | "prewalk: Prewalk: target … already matches …; nothing to switch."；`/prewalk status` → usage 文字 | 模型选择器的 Prewalk 一行：`/prewalk`（arm）、`/prewalk restart`、`/prewalk off`；斜杠 `/prewalk` 不带参数直接 arm，`/prewalk status` 打开模型选择器 |
 | `/fast` `/slow` | 不支持的模型：`/fast` → "…no service-tier control…"、`/slow` → "The current model has no slow mode: …" | 只在模型选择器里（`SpeedToggle`，`setTaskFastMode` / `setTaskSlowMode`），不在会话开关菜单 |
-| `/modelpreset` | 无预设时 "No model presets saved. …" | `/modelpreset save\|switch\|delete <名字>` |
+| `/modelpreset` | 无预设时 "No model presets saved. …" | `/modelpreset save\|switch\|clear\|delete [名字]` |
 
-**没有实测、按 omp 文档 / 对称措辞推断的**：各开关"关"那一半的措辞、`/browser headless` 的 toast、`/prewalk restart|off` 的 toast、`/modelpreset save|switch|delete` 的结果文字。所以 `parseToggleToast` 的动词表同时接受 `enabled|disabled|on|off`，措辞小改也能认；认不出返回 null，界面把 omp 原文弹成 toast，不吞。`fixtures/tsp/status-toggles.jsonl` 里只有 `Browser mode: headless` 是推断的，其余 toast 原文来自 `tsp-slash-overlays` / `tsp-status-subcommands` 实录；`send` 的文字改成了显式 `on/off`（录制里是不带参数的切换），帧结构照录制。
+**没有实测、按 omp 文档 / 对称措辞推断的**：各开关"关"那一半的措辞、`/browser headless` 的 toast、`/prewalk restart|off` 的 toast、`/modelpreset save|switch|clear|delete` 的结果文字。所以 `parseToggleToast` 的动词表同时接受 `enabled|disabled|on|off`，措辞小改也能认；认不出返回 null，界面把 omp 原文弹成 toast，不吞。`fixtures/tsp/status-toggles.jsonl` 里只有 `Browser mode: headless` 是推断的，其余 toast 原文来自 `tsp-slash-overlays` / `tsp-status-subcommands` 实录；`send` 的文字改成了显式 `on/off`（录制里是不带参数的切换），帧结构照录制。
 
-**`/modelpreset switch` 不是只对本会话生效**（omp models.md "Model presets"）：它像模型选择器一样把预设各角色的模型写进配置（`modelRoleStorage` 决定全局还是项目），`defaultThinkingLevel` 写全局配置，再把当前会话切到预设的 `default` 模型；`default` 模型不可用时什么都不改。`save` 只写全局配置里那一项。所以预设应用后重读配置快照并关闭选择器，提示文字写明会写配置。
+**`/modelpreset` 19.6 起只写 `modelPreset`**（omp 19.8 源码 `config/model-presets.ts`）：`switch` 把预设名写进配置项 `modelPreset`（新会话的默认预设）并切换当前会话，不再重写 `modelRoles` / `defaultThinkingLevel`；新会话按预设覆盖 `modelRoles`（未列出的角色回退配置，预设里的 `null` 去掉该角色），预设带 `defaultThinkingLevel` 时也覆盖它。`clear` 清掉 `modelPreset` 并让当前会话回到配置角色；`save` 只写全局 `modelPresets.<名字>` 并把当前会话放到它上面，不改 `modelPreset`。所以切换/清除后重读配置快照并关闭选择器，当前预设状态以 `modelPreset` 为准。
 
 ## 数据流
 
@@ -32,15 +32,15 @@ omp（任务进程）──状态 toast──▶ TspRunner.#syncToggles ──pa
 - **哪些开关写 omp 配置**（omp 18.12.6 实测）：`/extended-context on` 往 agent 目录 `config.yml` 写 `extendedContext: true`，`/browser headless` 写 `browser.headless: true`；`/skillful`、`/computer`、`/advisor` 不写配置，重开会话后回到配置默认值（对话上下文还在）。所以界面上这两项不标"本会话"、改完重读配置快照（`SAVED_TO_CONFIG`，`shared/omp-output/toggles.ts`），说明写"写进 omp 配置"。`/slow` 的状态顺便在同一处记进 `#slowEnabled`（用户自己敲也同步）；`/fast` 的状态从输入框卡片读（`composer-state`）。
 - 初始值 = 配置默认值：渲染进程用设置页同一份快照（`omp config list --json`）的 `skillful`、`extendedContext`、`computer.enabled`、`advisor.enabled`、`browser.headless`、`prewalk.enabled` 补"没动过"的开关（`toggleDefaults` / `toggleView`），和默认不同时画圆点；读不到快照时按关显示、不画圆点。不在主进程再起一个 `omp config list`：快照现成、设置页刷新时跟着更新。
 - `/computer on`（菜单或斜杠）必须先确认（仓库所有者定，2026-10-21）：确认页在菜单里就地换出，取消不发命令。
-- 回话怎么显示（`runToggleCommand`）：菜单和模型选择器里点的，认得出的状态 toast 只更新控件，认不出的原文弹 toast（Prewalk 一行另把回话写在按钮下面）；斜杠命令直接执行的（`/skillful on`、`/browser headless`、`/prewalk`、`/modelpreset switch …`）回话**总是**弹 toast，因为输入框里看不到任何变化，不弹就像没反应。
+- 回话怎么显示（`runToggleCommand`）：菜单和模型选择器里点的，认得出的状态 toast 只更新控件，认不出的原文弹 toast（Prewalk 一行另把回话写在按钮下面）；斜杠命令直接执行的（`/skillful on`、`/browser headless`、`/prewalk`、`/modelpreset switch|clear …`）回话**总是**弹 toast，因为输入框里看不到任何变化，不弹就像没反应。
 - `/prewalk` 不带参数直接启用，和终端一致（所有者定，2026-11-12）。
 
 ## 代码
 
-- `src/shared/omp-output/toggles.ts`：`parseToggleToast`、`applyToggleObservation`、`freshToasts`、`toggleDefaults`、`toggleView`、`listModelPresets`、`presetNameUsable`（新名字，save）、`presetRefUsable`（已有名字，switch / delete）。纯函数，`test/session-toggles.test.ts`（全部实录原文 + 状态 toast 回放）。
+- `src/shared/omp-output/toggles.ts`：`parseToggleToast`、`applyToggleObservation`、`freshToasts`、`toggleDefaults`、`toggleView`、`listModelPresets`、`modelPresetSelection` / `modelPresetChoice`（当前默认预设状态、无预设 / 缺失预设与下拉动作）、`presetNameUsable`（新名字，save）、`presetRefUsable`（已有名字，switch / delete）。纯函数，`test/session-toggles.test.ts`（全部实录原文 + 状态 toast 回放）和 `test/preset-section.test.ts`（PresetSection 的当前状态、无预设和 clear/switch 映射）。
 - **`/modelpreset` 名字（omp 18.12.5 实测）**：命令把参数按空白切开、再用单个空格拼回名字，所以 `switch my preset` 成功，名字里的连续空格找不到；`save` 另外校验 `^[a-zA-Z][\w-]*$`，`delete` 同 `switch` 不校验。所以 switch / delete 接受"单个空格隔开的词"，save 只收规范名字。
 - `src/shared/omp-output/index.ts`：`TaskCommand` 的 `toggle` / `browserMode` / `prewalk` / `modelPreset` 成员和文本映射。
 - `src/main/tasks/tsp-composer-observer.ts`：`#syncToggles`、`#toggles`；`test/task-tsp.test.ts` "会话开关"用 fake-tsp-omp 回放 `fixtures/tsp/status-toggles.jsonl`。
 - `src/renderer/src/features/session-toggles/`：`SessionTogglesMenu`、`ToggleRow`、`PresetSection`（ModelPicker 里）、`toggle-slash.ts`（斜杠参数判定，`test/toggle-slash.test.ts`）、`toggle-actions.ts`、`toggle-bus.ts`（斜杠命令请求打开菜单）、`toggles-slash.ts`（命令表里的行）。
 - e2e：`test/e2e/session-toggles.e2e.ts`（fake-tsp-omp 回放；`getOmpConfig` 在主进程里被替换成固定的配置默认值）。
-- 界面控件：会话开关浮层用 `ui/Switch` / `ui/Segmented` / `ui/Badge`（"本会话"，testid `toggle-<name>-session`）；"电脑操作"确认是 `Popover kind="confirm"`。模型选择器里 Prewalk 一行是三个按钮（启用 / 重来 / 停用：不写"关闭"，免得和对话框"关闭"同字不同义），预设是 `ui/Select`（选一项即应用，testid `model-preset-select`；命名保存时换成 `ui/TextField` + 取消 / 保存）。
+- 界面控件：会话开关浮层用 `ui/Switch` / `ui/Segmented` / `ui/Badge`（"本会话"，testid `toggle-<name>-session`）；"电脑操作"确认是 `Popover kind="confirm"`。模型选择器里 Prewalk 一行是三个按钮（启用 / 重来 / 停用：不写"关闭"，免得和对话框"关闭"同字不同义），预设是 `ui/Select`（`model-preset-select`：第一项"无预设"= `/modelpreset clear`，其余预设 = `/modelpreset switch`；当前 `modelPreset` 显示在下面 `model-preset-current`，没有或指向缺失预设都写明；命名保存时换成 `ui/TextField` + 取消 / 保存）。

@@ -96,6 +96,7 @@ function flatten(items: readonly unknown[], out: MenuModelEntry[]): void {
     else if (typeof item === "string" && item !== "") out.push({ kind: "row", id: item, label: labelFromId(item) });
     else if (isRecord(item) && typeof item.header === "string") out.push({ kind: "header", label: item.header });
     else if (isRecord(item) && typeof item.id === "string" && item.id !== "") {
+      if (item.hidden === true) continue;
       if (Array.isArray(item.items)) {
         // 子菜单：桌面上就地展开成一个小节（行本身不发事件，规范），标题是这一行的文字。
         out.push({ kind: "separator" }, { kind: "header", label: str(item.label) ?? labelFromId(item.id) });
@@ -130,6 +131,7 @@ export function contextEntries(value: unknown): ContextEntry[] {
     else if (typeof entry === "string" && entry !== "") out.push({ kind: "row", act: entry });
     else if (isRecord(entry) && typeof entry.header === "string") out.push({ kind: "header", label: entry.header });
     else if (isRecord(entry) && typeof entry.id === "string" && entry.id !== "") {
+      if (entry.hidden === true) continue;
       const row: ContextRow = { kind: "row", act: entry.id };
       const label = str(entry.label);
       if (label !== undefined) row.label = label;

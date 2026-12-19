@@ -1,6 +1,6 @@
 // 斜杠命令列表的按目录缓存（service/slash-commands.ts，存在启动缓存里）：数"起项目 omp 取列表"的次数。
 // 已经取过的目录、输入没变：打开任务、敲 "/"、重启 studio 之后都不再起 omp；新建 skill / 命令、改配置、omp 升级之后下一次要重取。
-import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, stat, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -24,7 +24,7 @@ afterAll(async () => {
 const commands = (...names: string[]) =>
   names.map((name) => ({ name, description: `${name} 的说明` })) as unknown as AvailableSlashCommand[];
 
-async function setup(name: string) {
+async function setup(name: string, options: { stamp?: (dir: string) => Promise<string> } = {}) {
   const root = path.join(scratch, name);
   const home = path.join(root, "home");
   const agentDir = path.join(home, ".omp", "agent");
@@ -41,8 +41,10 @@ async function setup(name: string) {
     });
     stores.push(store);
     const cache = new SlashCommandCache({
-      stamp: async (dir) =>
-        inputStamp(state.version, await slashCommandInputs(dir, agentDir, path.join(home, ".omp"), home)),
+      stamp:
+        options.stamp ??
+        (async (dir) =>
+          inputStamp(state.version, await slashCommandInputs(dir, agentDir, path.join(home, ".omp"), home))),
       key: (dir) => dir,
       cache: store,
     });
@@ -152,6 +154,199 @@ describe("SlashCommandCache", () => {
     const pushed = commands("model", "compact", "skill:新技能");
     await cache.remember(project, pushed);
     expect(await cache.list(project, fetch)).toEqual(pushed);
+    expect(state.fetches).toBe(2);
+  });
+
+  it("只改已有 skill / 自定义命令文件的内容（文件修改时间也拨回原值）：下一次重取到新内容", async () => {
+    const { project, state, open, fetch } = await setup("content");
+    const commandFile = path.join(project, ".omp", "commands", "review.md");
+    const skillFile = path.join(project, ".omp", "skills", "review-skill", "SKILL.md");
+    await mkdir(path.dirname(commandFile), { recursive: true });
+    await mkdir(path.dirname(skillFile), { recursive: true });
+    await writeFile(commandFile, "---\ndescription: 旧说明\nargument-hint: <旧参数>\n---\n旧正文\n");
+    await writeFile(skillFile, "---\nname: review-skill\ndescription: 旧技能说明\n---\n旧技能正文\n");
+
+    const { cache } = open();
+    state.list = commands("model", "review", "skill:review-skill");
+    expect(await cache.list(project, fetch)).toEqual(state.list);
+    expect(state.fetches).toBe(1);
+
+    const commandBefore = await stat(commandFile);
+    const skillBefore = await stat(skillFile);
+    await writeFile(commandFile, "---\ndescription: 新说明\nargument-hint: <新参数>\n---\n新正文\n");
+    await utimes(commandFile, commandBefore.atime, commandBefore.mtime);
+    state.list = commands("model", "review", "skill:review-skill");
+    // 目录修改时间没变、文件修改时间也拨回去了，只有内容变了。
+    expect(await cache.list(project, fetch)).toEqual(state.list);
+    expect(state.fetches).toBe(2);
+
+    await writeFile(skillFile, "---\nname: review-skill\ndescription: 新技能说明\n---\n新技能正文\n");
+    await utimes(skillFile, skillBefore.atime, skillBefore.mtime);
+    await cache.list(project, fetch);
+    expect(state.fetches).toBe(3);
+    await cache.list(project, fetch);
+    expect(state.fetches).toBe(3);
+  });
+
+  it("嵌套目录里的新增和删除不会被旧的目录修改时间遮蔽", async () => {
+    const { project, state, open, fetch } = await setup("nested");
+    const commandsRoot = path.join(project, ".claude", "commands");
+    const team = path.join(commandsRoot, "团队");
+    const nested = path.join(team, "子目录");
+    await mkdir(team, { recursive: true });
+    await writeFile(path.join(team, "keep.md"), "keep\n");
+
+    const { cache } = open();
+    await cache.list(project, fetch);
+    expect(state.fetches).toBe(1);
+
+    const commandsRootBefore = await stat(commandsRoot);
+    const teamBefore = await stat(team);
+    await mkdir(nested);
+    await writeFile(path.join(nested, "deep.md"), "deep\n");
+    // 把上层目录的修改时间拨回去：只靠目录 mtime 的旧实现看不到这一层的新文件。
+    await utimes(team, teamBefore.atime, teamBefore.mtime);
+    await utimes(commandsRoot, commandsRootBefore.atime, commandsRootBefore.mtime);
+    await cache.list(project, fetch);
+    expect(state.fetches).toBe(2);
+
+    const nestedBefore = await stat(nested);
+    await rm(path.join(nested, "deep.md"));
+    await utimes(nested, nestedBefore.atime, nestedBefore.mtime);
+    await utimes(team, teamBefore.atime, teamBefore.mtime);
+    await utimes(commandsRoot, commandsRootBefore.atime, commandsRootBefore.mtime);
+    await cache.list(project, fetch);
+    expect(state.fetches).toBe(3);
+
+    await rm(nested, { recursive: true });
+    await utimes(team, teamBefore.atime, teamBefore.mtime);
+    await utimes(commandsRoot, commandsRootBefore.atime, commandsRootBefore.mtime);
+    await cache.list(project, fetch);
+    expect(state.fetches).toBe(4);
+    await cache.list(project, fetch);
+    expect(state.fetches).toBe(4);
+  });
+
+  it("显式 refresh 能取得扩展 / MCP 远端 prompt 变化（文件没变），并更新缓存", async () => {
+    const { project, state, open, fetch } = await setup("refresh");
+    const { cache } = open();
+    state.list = commands("model", "extension:旧命令");
+    expect(await cache.list(project, fetch)).toEqual(state.list);
+    expect(state.fetches).toBe(1);
+
+    // 远端 MCP prompt 增加：磁盘上没有任何输入变化，普通 list 仍命中缓存。
+    const remote = commands("model", "mcp:新prompt");
+    state.list = remote;
+    expect(await cache.list(project, fetch)).toEqual(commands("model", "extension:旧命令"));
+    expect(state.fetches).toBe(1);
+
+    expect(await cache.refresh(project, fetch)).toEqual(remote);
+    expect(state.fetches).toBe(2);
+    // 刷新后的结果就是新的缓存，之后普通 list 不再起 omp。
+    expect(await cache.list(project, fetch)).toEqual(remote);
+    expect(state.fetches).toBe(2);
+
+    // 显式刷新即使列表没变也会真的现取一次。
+    expect(await cache.refresh(project, fetch)).toEqual(remote);
+    expect(state.fetches).toBe(3);
+  });
+
+  it("refresh 失败或拿到空列表都不覆盖已有的可用缓存；失败后还能再刷新", async () => {
+    const { project, state, open, fetch } = await setup("refresh-guard");
+    const { cache } = open();
+    const good = commands("model", "compact");
+    state.list = good;
+    expect(await cache.list(project, fetch)).toEqual(good);
+    expect(state.fetches).toBe(1);
+
+    state.list = [];
+    expect(await cache.refresh(project, fetch)).toEqual([]);
+    expect(state.fetches).toBe(2);
+    expect(await cache.list(project, fetch)).toEqual(good);
+    expect(state.fetches).toBe(2);
+
+    const failing = async () => {
+      state.fetches++;
+      throw new Error("omp 没就绪");
+    };
+    await expect(cache.refresh(project, failing)).rejects.toThrow("omp 没就绪");
+    expect(state.fetches).toBe(3);
+    expect(await cache.list(project, fetch)).toEqual(good);
+    expect(state.fetches).toBe(3);
+
+    const next = commands("model", "compact", "extension:新命令");
+    state.list = next;
+    expect(await cache.refresh(project, fetch)).toEqual(next);
+    expect(state.fetches).toBe(4);
+  });
+
+  it("首次取列表失败不记：报错后下一次再取；空列表也不记", async () => {
+    const { project, state, open, fetch } = await setup("list-failure");
+    const { cache } = open();
+    let fail = true;
+    const maybeFail = async () => {
+      state.fetches++;
+      if (fail) throw new Error("取列表失败");
+      return state.list;
+    };
+    await expect(cache.list(project, maybeFail)).rejects.toThrow("取列表失败");
+    expect(state.fetches).toBe(1);
+    fail = false;
+    expect(await cache.list(project, maybeFail)).toEqual(state.list);
+    expect(state.fetches).toBe(2);
+    await cache.list(project, maybeFail);
+    expect(state.fetches).toBe(2);
+
+    const other = path.join(project, "另一个项目");
+    await mkdir(other);
+    state.list = [];
+    expect(await cache.refresh(other, fetch)).toEqual([]);
+    expect(state.fetches).toBe(3);
+    expect(await cache.list(other, fetch)).toEqual([]);
+    expect(state.fetches).toBe(4);
+  });
+
+  it("同一目录的并发 list / refresh 共用一次取列表", async () => {
+    const stampGate = Promise.withResolvers<void>();
+    let stamps = 0;
+    const { project, state, open } = await setup("concurrent", {
+      stamp: async () => {
+        stamps++;
+        await stampGate.promise;
+        return "same";
+      },
+    });
+    const { cache } = open();
+    state.list = commands("model", "compact");
+    const gate = Promise.withResolvers<AvailableSlashCommand[]>();
+    const fetch = () => {
+      state.fetches++;
+      return gate.promise;
+    };
+
+    const first = cache.list(project, fetch);
+    const second = cache.list(project, fetch);
+    expect(stamps).toBe(2);
+    stampGate.resolve();
+    // 让两次调用算完指纹、进入同一个在途请求，再放行 fetch。
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    gate.resolve(state.list);
+    expect(await Promise.all([first, second])).toEqual([state.list, state.list]);
+    expect(state.fetches).toBe(1);
+
+    // 已有缓存时两个并发 refresh 也只现取一次。
+    const next = commands("model", "compact", "mcp:远端新增");
+    state.list = next;
+    const refreshGate = Promise.withResolvers<AvailableSlashCommand[]>();
+    const refreshFetch = () => {
+      state.fetches++;
+      return refreshGate.promise;
+    };
+    const third = cache.refresh(project, refreshFetch);
+    const fourth = cache.refresh(project, refreshFetch);
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    refreshGate.resolve(next);
+    expect(await Promise.all([third, fourth])).toEqual([next, next]);
     expect(state.fetches).toBe(2);
   });
 });

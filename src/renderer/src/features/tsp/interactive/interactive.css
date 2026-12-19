@@ -1107,6 +1107,258 @@
   line-height: 1;
 }
 
+/* modeless（modal:false）：没有遮罩、不抢输入框焦点；窗口失焦时隐藏（子节点仍挂着）。 */
+.tspi-picker.modeless.is-blurred {
+  display: none;
+}
+
+/* search "bar"：列表旁的搜索药丸 + 范围圆钮（flow down 在上面、flow up 在下面）。 */
+.tspi-pk-barsearch {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+}
+.tspi-pk-barsearch.at-top {
+  box-shadow: inset 0 -1px 0 var(--border-subtle);
+}
+.tspi-pk-barsearch.at-bottom {
+  box-shadow: inset 0 1px 0 var(--border-subtle);
+}
+.tspi-pk-pill {
+  gap: var(--space-2);
+  min-width: 0;
+  height: var(--control-h-sm);
+  padding: 0 var(--space-2-5);
+}
+.tspi-pk-pill .q {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tspi-pk-pill-ic {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  color: var(--text-3);
+}
+.tspi-pk-pill-completion {
+  color: var(--text-3);
+}
+.tspi-pk-pill-meta {
+  flex: none;
+  margin-left: auto;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.tspi-pk-scopebtns {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+}
+.tspi-pk-scopebtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-h-sm);
+  height: var(--control-h-sm);
+  padding: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--bg-raised);
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+.tspi-pk-scopebtn:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.tspi-pk-scopebtn.on {
+  background: var(--accent-soft);
+  border-color: transparent;
+  color: var(--accent);
+}
+.tspi-pk-scopebtn.dis {
+  color: var(--text-disabled);
+  cursor: default;
+}
+.tspi-pk-scopebtn .tspi-pk-lead {
+  width: 16px;
+}
+
+/* flow "up"：第一项在最下面（贴着 bar），列表短的时候也贴在底部。 */
+.tspi-picker.fl-up .tspi-pk-scroll {
+  display: flex;
+  flex-direction: column;
+}
+.tspi-picker.fl-up .tspi-pk-spacer {
+  margin-top: auto;
+}
+
+/* layout "tiles"：一条横向瓦片，窄了先换短名（第一列事实），再只剩图标；下面一行是当前 / 悬停瓦片的短名 + detail。 */
+.tspi-pk-tiles-wrap {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: 0;
+  padding: var(--space-2) var(--space-3);
+}
+.tspi-pk-tiles {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1-5);
+  padding: var(--space-1) 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  white-space: nowrap;
+  scrollbar-width: none;
+}
+.tspi-pk-tiles::-webkit-scrollbar {
+  display: none;
+}
+.tspi-pk-tile {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1-5);
+  height: var(--control-h-md);
+  padding: 0 var(--space-3);
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: var(--bg-sunken);
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+.tspi-pk-tile:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.tspi-pk-tile.sel {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.tspi-pk-tile.off {
+  color: var(--text-disabled);
+  cursor: default;
+}
+.tspi-pk-tile-ic {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  color: currentColor;
+}
+.tspi-pk-tile-label,
+.tspi-pk-tile-short {
+  max-width: 18ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tspi-pk-tile-short {
+  display: none;
+}
+.tspi-pk-tile-fact {
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+.tspi-pk-tiles[data-fit="short"] .tspi-pk-tile {
+  padding: 0 var(--space-2);
+}
+.tspi-pk-tiles[data-fit="short"] .tspi-pk-tile-label,
+.tspi-pk-tiles[data-fit="glyph"] .tspi-pk-tile-label {
+  display: none;
+}
+.tspi-pk-tiles[data-fit="short"] .tspi-pk-tile-short {
+  display: inline;
+}
+.tspi-pk-tiles[data-fit="short"] .tspi-pk-tile-fact,
+.tspi-pk-tiles[data-fit="glyph"] .tspi-pk-tile-fact,
+.tspi-pk-tiles[data-fit="glyph"] .tspi-pk-tile-short {
+  display: none;
+}
+.tspi-pk-tiles[data-fit="glyph"] .tspi-pk-tile {
+  justify-content: center;
+  width: var(--control-h-md);
+  padding: 0;
+}
+.tspi-pk-tile-desc {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-xs);
+}
+.tspi-pk-tile-desc .short {
+  flex: none;
+  color: var(--accent);
+  font-weight: var(--fw-medium);
+}
+.tspi-pk-tile-desc .detail {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* anchor { caret }：贴着 studio 输入框的光标水平定位（夹在输入框宽度里），从输入框上方升起。 */
+.tspi-picker.anc-caret .tspi-pk-sheet {
+  position: absolute;
+  bottom: var(--space-2);
+  left: var(--tspi-caret-left, 0px);
+  width: var(--tspi-caret-w, 680px);
+  max-width: none;
+  max-height: min(540px, calc(100% - var(--space-4)));
+  margin: 0;
+  transform-origin: bottom left;
+}
+
+/* preview "aside"：锚定面板旁边的玻璃卡（放自由空间多的一侧，和面板同高；太窄 / 没子节点时隐藏）。 */
+.tspi-pk-aside {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: var(--space-4);
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-dialog);
+  background: var(--bg-overlay-glass);
+  backdrop-filter: var(--overlay-filter);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-xs);
+  box-shadow: var(--overlay-edge), var(--shadow-2);
+  pointer-events: auto;
+}
+.tspi-pk-aside[data-hidden] {
+  display: none;
+}
+.tspi-pk-aside-slot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+}
+
 /* scopeStyle "rail"：一列图标（名字和数量在悬停提示里），窄面板上也保留；search "list" 时头上的动作在最上面。 */
 .tspi-pk-scopes.rail {
   display: flex;
@@ -1733,11 +1985,12 @@
   display: none;
 }
 
-/* ───────────────────────── 提问 / 审批门（omp.editor.ask、omp 19 的 omp.ask.card、omp.editor.ask.approval） ───────────────────────── */
+/* ───────────────────────── 提问 / 审批门（omp.editor.ask、omp 19 的 omp.ask.card、omp.editor.ask.approval、omp.approval） ───────────────────────── */
 /* 门有外框（和输入框同宽同轴：dock 已经和输入框同宽），圆角与轻阴影与下方输入框成套 */
 .tsp-col[data-role="omp.editor.ask"],
 .tsp-col[data-role="omp.ask.card"],
-.tsp-col[data-role="omp.editor.ask.approval"] {
+.tsp-col[data-role="omp.editor.ask.approval"],
+.tsp-col[data-role="omp.approval"] {
   padding: var(--space-3) var(--space-4);
   background: var(--bg-raised);
   border: 1px solid var(--border);
@@ -1751,8 +2004,24 @@
 /* 底栏 Hide / Note / Skip / Next / Submit：ui 的 sm 按钮，按钮里尾随快捷键小字；按钮靠右，Hide 在最左（omp 的 spacer 撑开）。 */
 .tsp-col[data-role="omp.editor.ask"] [data-role="omp.actions"],
 .tsp-col[data-role="omp.ask.card"] [data-role="omp.actions"],
-.tsp-col[data-role="omp.editor.ask.approval"] [data-role="omp.actions"] {
+.tsp-col[data-role="omp.editor.ask.approval"] [data-role="omp.actions"],
+.tsp-col[data-role="omp.approval"] [data-role="omp.actions"] {
   gap: var(--space-2);
+}
+
+/* omp 19.8 的原生审批卡（`omp.approval`）：标题栏（工具图标 + 名称 + Details）、详情/命令、额外作用域选项、底栏 Deny/Approve。
+   和旧卡不同，Deny / Approve 是唯一入口（选项列表里没有 once / deny），底栏照常排在最下面。 */
+.tsp-col[data-role="omp.approval"] > [data-role="omp.actions"] {
+  padding-top: var(--space-1);
+}
+.tsp-col[data-role="omp.approval"] [data-role="omp.approval.hint"] {
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+}
+.tsp-col[data-role="omp.approval"] [data-role="omp.approval.title"],
+.tsp-col[data-role="omp.approval"] [data-role="omp.approval.title"] * {
+  color: var(--text);
+  font-weight: var(--fw-strong);
 }
 
 /* 审批卡的顺序是 标题 / 命令 / 选项 / 底栏（Details、Deny、Approve）。Deny / Approve 和选项重复，不画（gate.ts

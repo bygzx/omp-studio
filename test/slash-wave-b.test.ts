@@ -32,9 +32,52 @@ describe("命令表合并", () => {
   it("omp 列表还没载入（空）时仍是空：守卫放行", () => {
     expect(mergeTuiCommands([])).toEqual([]);
   });
-  it("/plan /vibe /loop /queue 不再被当成未知命令；两边都没有的才提示", () => {
+  it("TUI-only 表含 19.8 的 precise / secrets / schedule / local 和同步后的参数提示", () => {
+    const byName = new Map(OMP_TUI_ONLY_COMMANDS.map((command) => [command.name, command]));
+    expect(byName.get("precise")).toMatchObject({
+      description: "Toggle precise mode (auto-continues when Jev detects cut corners)",
+      input: { hint: "[prompt]" },
+    });
+    expect(byName.get("secrets")).toMatchObject({
+      description: "Manage saved and session secrets (list, add, rm)",
+      input: { hint: "[list|add|rm]" },
+    });
+    expect(byName.get("schedule")).toMatchObject({
+      description: "Send a prompt later: after a duration, at a time, or when the rate limit resets",
+      input: { hint: "[list|cancel]" },
+    });
+    expect(byName.get("local")).toMatchObject({
+      description: "Open a session local:// file in $EDITOR (picker when no name given)",
+      input: { hint: "[name]" },
+    });
+    expect(byName.get("resume")?.input?.hint).toBe("[session id|@claude|@codex|@agy]");
+    expect(byName.get("fork")?.input?.hint).toBe("[pane|window|tab]");
+    expect(byName.get("hub")).toMatchObject({
+      description: "Open the live Agent Hub (subagents, including finished ones)",
+      aliases: ["subagents"],
+    });
+    expect(byName.get("restart")?.description).toBe(
+      "Restart omp with the same launch flags, resuming this session and its running subagents",
+    );
+    expect(byName.get("skills")?.description).toBe(
+      "Search, install, and update registry skills; review learned skills",
+    );
+  });
+  it("/plan /vibe /loop /queue /precise /secrets /schedule /local 不再被当成未知命令；两边都没有的才提示", () => {
     const merged = mergeTuiCommands(rpcList);
-    for (const text of ["/plan fix it", "/vibe", "/loop 3 go", "/queue hi", "/Q", "/status"])
+    for (const text of [
+      "/plan fix it",
+      "/vibe",
+      "/loop 3 go",
+      "/queue hi",
+      "/precise fix it",
+      "/secrets list",
+      "/schedule 5m ping",
+      "/local notes.md",
+      "/subagents",
+      "/Q",
+      "/status",
+    ])
       expect(decideSlashSend(text, merged), text).toEqual({ kind: "send" });
     expect(decideSlashSend("/nope", merged)).toEqual({ kind: "warn", name: "nope" });
   });
@@ -73,6 +116,7 @@ describe("/model 按参数", () => {
   });
   it(":档位 后缀同时设思考强度；不是档位名的冒号留在词里", () => {
     expect(parseModelArg("opus:high")).toEqual({ term: "opus", level: "high" });
+    expect(parseModelArg("opus:persistent")).toEqual({ term: "opus", level: "persistent" });
     expect(parseModelArg("llama3:8b")).toEqual({ term: "llama3:8b", level: null });
     expect(resolveModelCommand("opus:high", models)).toMatchObject({ kind: "switch", level: "high" });
   });
@@ -84,6 +128,10 @@ describe("/effort 与 /todo 按参数", () => {
     expect(resolveEffortCommand("", levels)).toEqual({ kind: "picker" });
     expect(resolveEffortCommand("HIGH", levels)).toEqual({ kind: "set", level: "high" });
     expect(resolveEffortCommand("max", levels)).toEqual({ kind: "omp" });
+    expect(resolveEffortCommand("PERSISTENT", ["auto", "off", "low", "persistent"])).toEqual({
+      kind: "set",
+      level: "persistent",
+    });
   });
   it("/todo：子命令走 TaskCommand，不认识的原样交给 omp", () => {
     expect(resolveTodoCommand("")).toEqual({ kind: "board" });

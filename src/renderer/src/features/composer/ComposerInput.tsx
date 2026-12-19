@@ -102,6 +102,7 @@ export function ComposerInput(props: ComposerInputProps) {
   const backdropRef = useRef<HTMLDivElement>(null);
   const streamRef = useRef<HTMLDivElement>(null);
   const rawPaste = useRef(false);
+  const rawPasteTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const drag = useRef<{ startY: number; startHeight: number } | null>(null);
   const userHeight = useFieldHeight();
   const [bounds, setBounds] = useState({ min: 0, max: Number.POSITIVE_INFINITY });
@@ -165,7 +166,22 @@ export function ComposerInput(props: ComposerInputProps) {
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (isRawPasteKey(event)) rawPaste.current = true;
+    // Ctrl+Shift+V / Cmd+Shift+V / Alt+Shift+V 在 Chromium 里不是系统粘贴键（mac 上 Cmd+Shift+V 根本不发 paste 事件）：
+    // 主动让主进程对焦点输入框执行 paste，紧接着的 paste 事件看到 rawPaste 就跳过折叠。
+    if (isRawPasteKey(event)) {
+      event.preventDefault();
+      rawPaste.current = true;
+      clearTimeout(rawPasteTimer.current);
+      rawPasteTimer.current = setTimeout(() => {
+        rawPaste.current = false;
+        rawPasteTimer.current = undefined;
+      }, 1000);
+      void window.studio.editField("paste").catch((error: unknown) => {
+        rawPaste.current = false;
+        reportError(t, error);
+      });
+      return;
+    }
     const field = event.currentTarget;
     const composing = event.nativeEvent.isComposing || event.keyCode === 229;
     const collapsed = field.selectionStart === field.selectionEnd;
@@ -204,6 +220,8 @@ export function ComposerInput(props: ComposerInputProps) {
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
     const raw = rawPaste.current;
     rawPaste.current = false;
+    clearTimeout(rawPasteTimer.current);
+    rawPasteTimer.current = undefined;
     // 资源管理器里复制的文件路径由 preload 处理（已经 preventDefault）。
     if (event.defaultPrevented || raw) return;
     const pasted = event.clipboardData.getData("text/plain");
@@ -370,9 +388,6 @@ export function ComposerInput(props: ComposerInputProps) {
             if (backdropRef.current) backdropRef.current.scrollTop = event.currentTarget.scrollTop;
           }}
           onKeyDown={onKeyDown}
-          onKeyUp={(event) => {
-            if (rawPaste.current && event.key.toLowerCase() === "v") rawPaste.current = false;
-          }}
           onPaste={onPaste}
           onCopy={(event) => onCopyCut(event, false)}
           onCut={(event) => onCopyCut(event, true)}

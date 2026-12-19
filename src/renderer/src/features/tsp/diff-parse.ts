@@ -45,11 +45,33 @@ export function hunksFromProps(hunks: readonly TspDiffHunk[]): DiffHunkRows[] {
 }
 
 const HUNK_HEADER = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@ ?(.*)$/;
+const FILE_HEADER = /^(diff --git|index |--- |\+\+\+ |new file|deleted file|similarity|rename )/;
+const FILE_HEADER_PREFIXES = [
+  "diff --git ",
+  "index ",
+  "--- ",
+  "+++ ",
+  "new file",
+  "deleted file",
+  "similarity",
+  "rename ",
+];
 
-/** 统一 diff 文本。`diff --git` / `---` / `+++` / `index` 头忽略；完全没有 `@@` 的当成一个 hunk。 */
-export function parseDiff(text: string): DiffHunkRows[] {
+/** 流式文本末尾（还没换行）的半个 diff 头：先不当正文画，等这一行写完。 */
+function isIncompleteHeader(line: string): boolean {
+  if (line === "") return false;
+  if (line.startsWith("@@")) return true;
+  return FILE_HEADER_PREFIXES.some((prefix) => prefix.startsWith(line));
+}
+
+/**
+ * 统一 diff 文本。`diff --git` / `---` / `+++` / `index` 头忽略；完全没有 `@@` 的当成一个 hunk。
+ * `stream: true` 时，末尾还没写完的半个 `@@` 头 / 文件头先丢掉，免得下一帧补全前把半截头当成正文行（长流式 diff 文字保持正确）。
+ */
+export function parseDiff(text: string, options?: { stream?: boolean }): DiffHunkRows[] {
   const lines = text.split(/\r?\n/);
   if (lines.at(-1) === "") lines.pop();
+  const stream = options?.stream === true;
   const hunks: DiffHunkRows[] = [];
   let current: { oldStart: number; newStart: number; fn: string; raw: string[] } | null = null;
   let sawHeader = false;
@@ -66,9 +88,14 @@ export function parseDiff(text: string): DiffHunkRows[] {
       flush();
       sawHeader = true;
       current = { oldStart: Number(header[1]), newStart: Number(header[2]), fn: header[3] ?? "", raw: [] };
+    } else if (stream && line.startsWith("@@") && !header) {
+      // 还没写完的 hunk 头（内容行不可能以 @@ 开头）：这一帧先跳过。
+      continue;
     } else if (current) {
       current.raw.push(line);
-    } else if (!sawHeader && !/^(diff --git|index |--- |\+\+\+ |new file|deleted file|similarity|rename )/.test(line)) {
+    } else if (stream && !sawHeader && isIncompleteHeader(line)) {
+      continue;
+    } else if (!sawHeader && !FILE_HEADER.test(line)) {
       current = { oldStart: 1, newStart: 1, fn: "", raw: [line] };
     }
   }
@@ -100,6 +127,64 @@ export function changedRange(a: string, b: string): [WordRange, WordRange] | nul
     { from: start, to: endA },
     { from: start, to: endB },
   ];
+}
+
+export interface DiffExtents {
+  /** 旧侧最长行（上下文 + 删）的字符数。 */
+  maxOld: number;
+  /** 新侧最长行（上下文 + 增）的字符数。 */
+  maxNew: number;
+  /** 整份 diff 最长行的字符数。 */
+  maxText: number;
+}
+
+export function diffLineExtents(hunks: readonly DiffHunkRows[]): DiffExtents {
+  let maxOld = 0;
+  let maxNew = 0;
+  let maxText = 0;
+  for (const hunk of hunks) {
+    for (const line of hunk.lines) {
+      const length = line.text.length;
+      maxText = Math.max(maxText, length);
+      if (line.kind !== "add") maxOld = Math.max(maxOld, length);
+      if (line.kind !== "del") maxNew = Math.max(maxNew, length);
+    }
+  }
+  return { maxOld, maxNew, maxText };
+}
+
+export interface DiffLayoutInput {
+  mode?: unknown;
+  stream?: boolean;
+  wrap?: unknown;
+  /** 容器可用宽度（等宽列数）；还没量到为 0。 */
+  widthChars: number;
+  /** 最宽一行的字符数（分栏时两侧都用最宽的一侧，列宽一致）。 */
+  maxLineChars: number;
+  /** 行号栏位数。 */
+  gutterChars: number;
+}
+
+export interface DiffLayout {
+  split: boolean;
+  nowrap: boolean;
+}
+
+/** 分栏最少需要的列数（再窄两侧都放不下代码）。 */
+const DIFF_SPLIT_MIN_COLS = 60;
+
+/**
+ * 布局：`mode: "split"` 总是分栏；`auto` 在流式到达期间保持 unified（`stream: true`，避免晚到的长行让它跳成分栏），
+ * 结束后容器够宽且两侧最宽行都放得下才分栏；`wrap: false` 保持每行一行、横向滚动（`nowrap`）。
+ */
+export function diffLayout(input: DiffLayoutInput): DiffLayout {
+  const nowrap = input.wrap === false;
+  let split = input.mode === "split";
+  if (input.mode === "auto" && input.stream !== true && input.widthChars >= DIFF_SPLIT_MIN_COLS) {
+    const half = input.gutterChars + 2 + input.maxLineChars;
+    split = half * 2 <= input.widthChars;
+  }
+  return { split, nowrap };
 }
 
 export interface DiffRow {

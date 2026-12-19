@@ -29,6 +29,11 @@ export const toggles = {
   slashUsage: "Usage: {usage}",
   presets: "Model presets",
   "presets.choose": "Choose a preset…",
+  "presets.current": "Current preset: {name}",
+  "presets.missing": "Current preset: {name} (not found; new sessions use the configured roles)",
+  "presets.none": "Current preset: none (new sessions use the configured roles)",
+  "presets.noPreset": "No preset (use the configured roles)",
+  "presets.missingNote": "Not found; new sessions use the configured roles",
   "presets.save": "Save current setup as a preset…",
   "presets.name": "Preset name",
   "presets.nameInvalid":

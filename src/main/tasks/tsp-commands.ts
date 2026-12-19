@@ -2,7 +2,15 @@
 // 都是往 omp 的输入框发命令（或点输入框卡片上的控件）再等 omp 的回应；一律串在任务的界面操作队列里（宿主的 `exclusive`）。
 import { setTimeout as sleep } from "node:timers/promises";
 import type { ContextReport, ModelKey, TaskState, TaskThinkingLevel } from "../../shared/ipc.ts";
-import type { TspDocument } from "../../shared/tsp/document.ts";
+import {
+  liveSurfaces,
+  nodeRole,
+  plainText,
+  treeNodes,
+  type DocNode,
+  type DocSurface,
+  type TspDocument,
+} from "../../shared/tsp/document.ts";
 import {
   ACTION_CYCLE_THINKING,
   ACTION_PICK_MODEL,
@@ -15,15 +23,17 @@ import {
   type TspComposerTargets,
 } from "../../shared/tsp/composer-state.ts";
 import { compactionMark, compactionOutcome } from "../../shared/tsp/compaction.ts";
+import { localHandoffMark, localHandoffOutcome, localHandoffVersionError } from "../../shared/tsp/local-handoff.ts";
 import { errorLines, newErrorLine, warningLines } from "../../shared/tsp/error-lines.ts";
 import { ACTION_CONTEXT_REPORT, findContextReport } from "../../shared/tsp/context-report.ts";
 import { deriveTaskStatus } from "../../shared/tsp/task-status.ts";
 import { findMessageTarget } from "../../shared/tsp/gate.ts";
-import { GOAL_TOASTS, findGoalDropPrompt } from "../../shared/tsp/goal.ts";
+import { GOAL_BUDGET_TOASTS, GOAL_TOASTS, findGoalDropPrompt, goalBudgetCommand } from "../../shared/tsp/goal.ts";
 import {
   deriveComposerFacts,
   modeCommandBlocker,
   modeCommandDone,
+  type ComposerMode,
   type ModeOp,
 } from "../../shared/tsp/composer-facts.ts";
 import type { GoalOp } from "../../shared/omp-wire/rpc-wire.generated.ts";
@@ -41,6 +51,8 @@ export const ESC_KEY = "\x1b";
 const QUIET_SETTLE_MS = 1_500;
 /** `/compact` 要调模型：等压缩结局的上限。 */
 const COMPACT_TIMEOUT_MS = 5 * 60_000;
+/** `/handoff --local` 只读会话并写本地 brief，不经模型；给磁盘慢的机器留足余量。 */
+const LOCAL_HANDOFF_TIMEOUT_MS = 15_000;
 /** `/delete` 之后等会话文件消失的上限和轮询间隔（实测删除在 200ms 内完成）。 */
 const DELETE_TIMEOUT_MS = 10_000;
 const DELETE_POLL_MS = 100;
@@ -48,14 +60,56 @@ const QUIET_SETTLED = "quiet-settled";
 /** 思考强度循环的最多步数（omp 最多 8 个级别，转满一圈就不会再有新的）。 */
 const MAX_THINKING_CYCLES = 10;
 /**
- * omp 自己冒出来、和刚发的命令无关的状态 toast：新进程起来约一秒后的 MCP 挂载通知（`xdev: xd://: mounted …`）、
- * 后台作业结束（`Background task … completed`）。等命令的回应时它们既不是结果也不是失败。
+ * omp 自己冒出来、和刚发的命令无关的状态回执：新进程起来约一秒后的 MCP 挂载通知（`xdev: xd://: mounted …`）、
+ * 后台作业结束（`Background task … completed`）、更新提示。等命令的回应时它们既不是结果也不是失败。
  */
-const AMBIENT_TOAST = /^(?:xdev: |Background task .* completed)/;
+const AMBIENT_TOAST = /^(?:xdev: |Background task .* completed|Update available)/;
 
 /** 发送后新出现的、不是 omp 自发通知的状态 toast。和发送前文字完全相同的认不出（omp 复用同一个 toast 节点，只换文字）。 */
 function freshToast(document: TspDocument, before: readonly string[]): string | undefined {
   return statusToastTexts(document).find((toast) => !before.includes(toast) && !AMBIENT_TOAST.test(toast));
+}
+
+/** 状态回执节点的文字：旧版 toast 是 `p.text`；omp 19.8 的 `row role=omp.notice.info` 是子 `text` 节点拼起来。 */
+function statusNodeText(surface: DocSurface, node: DocNode): string {
+  if (node.k !== "row") return plainText(node);
+  let text = "";
+  for (const child of treeNodes(surface, node.id)) {
+    if (child.id !== node.id && child.k === "text") text += plainText(child);
+  }
+  return text;
+}
+
+/**
+ * 发送前文档里的状态回执节点：旧版 `toast role=omp.toast.*` 和 omp 19.8+ 的 `row role=omp.notice.info`
+ * （按节点身份比较，连原地改成同一句文字的也能认出来）。
+ */
+function statusNodes(document: TspDocument): Map<string, DocNode> {
+  const nodes = new Map<string, DocNode>();
+  for (const surface of liveSurfaces(document)) {
+    for (const node of treeNodes(surface)) {
+      const role = nodeRole(node) ?? "";
+      if ((node.k === "toast" && role.startsWith("omp.toast")) || (node.k === "row" && role === "omp.notice.info"))
+        nodes.set(`${surface.id}/${node.id}`, node);
+    }
+  }
+  return nodes;
+}
+
+/** 发送后新出现或被改写的状态回执文字；没有为 null。 */
+function freshStatusNode(document: TspDocument, before: ReadonlyMap<string, DocNode>): string | null {
+  for (const surface of liveSurfaces(document)) {
+    for (const node of treeNodes(surface)) {
+      const role = nodeRole(node) ?? "";
+      if (!((node.k === "toast" && role.startsWith("omp.toast")) || (node.k === "row" && role === "omp.notice.info")))
+        continue;
+      if (before.get(`${surface.id}/${node.id}`) === node) continue;
+      const text = statusNodeText(surface, node);
+      if (text.trim() === "" || AMBIENT_TOAST.test(text)) continue;
+      return text;
+    }
+  }
+  return null;
 }
 
 export interface TspCommandsHost {
@@ -86,6 +140,12 @@ export interface TspCommandsHost {
   setSlowEnabled(enabled: boolean): void;
   /** 切思考强度时转满一圈看到的档位：记成当前模型的档位（界面的档位列表跟着改正）。 */
   setObservedThinkingLevels(levels: TaskThinkingLevel[]): void;
+  /** 当前模式（输入框事实片段，composer.bar 去掉 mode 时由会话文件补齐；含 goal）。 */
+  commandMode(): ComposerMode | null;
+  /** 现读一次会话文件的 mode_change（composer.bar 去掉 mode 时靠它回读）。 */
+  refreshSessionMode(): Promise<void>;
+  /** 当前进程报的 omp 版本（TspSession 从 hello 查询的 `ver` 读到）；没起进程 / 没报时为 null。 */
+  ompVersion?(): string | null;
   goal: Pick<TspGoalTracker, "goal" | "expectObjective">;
 }
 
@@ -355,6 +415,31 @@ export class TspCommands {
     return this.#host.exclusive(() => this.#runCompaction("/handoff"));
   }
 
+  /**
+   * `/handoff --local`（omp 19.5.0 起，docs/architecture/todo-board.md「`/handoff` 与自动压缩」）：不经模型，让 omp 把当前任务写成
+   * 本地交接 brief；成功返回 omp 的完整通知（含 brief 路径和继续入口），失败（不支持版本、没有可交接的任务、保存失败）以原文 reject。
+   * 发命令前按 omp 版本拒绝：更老的 omp 会把 `--local` 当成 focus instructions 调模型。失败不动会话和草稿（草稿由调用方放回）。
+   */
+  handoffLocal(): Promise<string> {
+    return this.#host.exclusive(async () => {
+      await this.#host.start();
+      const versionError = localHandoffVersionError(this.#host.ompVersion?.() ?? null);
+      if (versionError !== null) throw new Error(versionError);
+      const target = await this.#host.awaitComposer();
+      const session = this.#host.liveSession();
+      const before = localHandoffMark(session.document);
+      session.sendEvent({ ev: "send", sf: target.sf, id: target.id, text: "/handoff --local" });
+      const outcome = await this.#host.awaitDocument(
+        (document) => localHandoffOutcome(document, before),
+        LOCAL_HANDOFF_TIMEOUT_MS,
+        "omp did not finish /handoff --local",
+        false,
+      );
+      if (!outcome.ok) throw new Error(outcome.error);
+      return outcome.text;
+    });
+  }
+
   async #runCompaction(text: "/compact" | "/handoff"): Promise<void> {
     await this.#host.start();
     const target = await this.#host.awaitComposer();
@@ -396,37 +481,47 @@ export class TspCommands {
     });
   }
 
-  // ───── 模式（/plan /vibe /loop） ─────
+  // ───── 模式（/plan /vibe /precise /loop） ─────
 
   /**
-   * 模式命令（`/plan` `/plan-review` `/vibe` `/loop`，shared/tsp/composer-facts.ts 的 `ModeOp`）：它们是切换，所以发之前看当前模式
-   * （`modeCommandBlocker`），发出后等模式变成预期的样子或 omp 弹出确认 / 评审弹窗（`modeCommandDone`）。
-   * 没生效而 omp 给了状态 toast（"Exit goal mode first."、"Plan mode is disabled. …"）= 被拒，原文 reject；返回生效时的 toast 原文（可能为空串）。
+   * 模式命令（`/plan` `/plan-review` `/vibe` `/precise` `/loop`，shared/tsp/composer-facts.ts 的 `ModeOp`）：它们是切换，
+   * 所以发之前看当前模式（`modeCommandBlocker`），发出后等模式变成预期的样子或 omp 弹出确认 / 评审弹窗（`modeCommandDone`）。
+   * 没生效而 omp 写了警告行或状态 toast（"Exit plan mode first."、"Plan mode is disabled. …"）= 被拒，原文 reject；
+   * 返回生效时的 toast 原文（可能为空串）。`composer.bar` 去掉 mode 时文档可能一帧都不动，所以轮询会话文件补模式回读。
    */
   runModeCommand(op: ModeOp, text: string): Promise<string> {
     return this.#host.exclusive(async () => {
       await this.#host.start();
       const target = await this.#host.awaitComposer();
       const session = this.#host.liveSession();
-      const before = deriveComposerFacts(session.document).mode;
+      const before = this.#host.commandMode();
       const blocker = modeCommandBlocker(op, before);
       if (blocker !== null) throw new Error(blocker);
       const toastsBefore = statusToastTexts(session.document);
+      const warningsBefore = warningLines(session.document);
       session.sendEvent({ ev: "send", sf: target.sf, id: target.id, text });
-      return this.#host.awaitDocument(
-        (document) => {
-          const toast = freshToast(document, toastsBefore);
-          // 输入框卡片被弹窗换掉时模式读不到，当作没变。
-          const facts = deriveComposerFacts(document);
-          const now = facts.composer ? facts.mode : before;
-          if (modeCommandDone(op, before, now, deriveTaskStatus(document).modal !== null)) return toast ?? "";
-          if (toast !== undefined) throw new Error(toast);
-          return null;
-        },
-        CONFIRM_TIMEOUT_MS,
-        `omp did not confirm ${text}`,
-        false,
-      );
+      const poll = setInterval(() => {
+        void this.#host.refreshSessionMode();
+      }, 100);
+      try {
+        return await this.#host.awaitDocument(
+          (document) => {
+            const toast = freshToast(document, toastsBefore);
+            const warning = [...warningLines(document)].find(([key]) => !warningsBefore.has(key))?.[1];
+            // 输入框卡片被弹窗换掉时模式片段不在文档里，tracker 沿用上一次的值。
+            const now = this.#host.commandMode();
+            if (modeCommandDone(op, before, now, deriveTaskStatus(document).modal !== null)) return toast ?? "";
+            if (warning !== undefined) throw new Error(warning);
+            if (toast !== undefined) throw new Error(toast);
+            return null;
+          },
+          CONFIRM_TIMEOUT_MS,
+          `omp did not confirm ${text}`,
+          false,
+        );
+      } finally {
+        clearInterval(poll);
+      }
     });
   }
 
@@ -435,8 +530,9 @@ export class TspCommands {
   /**
    * `/goal` 的四个操作：`get` 读当前目标；`create` 发 `/goal <文字>`（成功时 omp 不发 toast，
    * 输入框卡片上出现"Goal …"事实行；已有目标时 omp 以 toast 拒绝，原文抛出）；`pause` / `resume` 发 `/goal pause|resume`
-   * 等 omp 的确认 toast；`drop` 发 `/goal drop`，在 omp 弹出的 "Drop goal?" 选择器里点 Yes。返回操作之后的目标（已放弃 / 没有为 null）。
-   * 实测依据见 shared/tsp/goal.ts。
+   * 等输入框卡片上的目标事实行变成暂停 / 恢复（omp 19.8 在 native TSP 不发状态回执；旧版带 toast，同样要求真实状态变化）；
+   * `drop` 发 `/goal drop`，在旧版 "Drop goal?" 选择器点 Yes，或在 omp 19.8 的 `omp.overlay.hook-confirm` 里点 Yes 按钮
+   * （action `pick:0`），等确认框关闭且目标消失。返回操作之后的目标（已放弃 / 没有为 null）。实测依据见 shared/tsp/goal.ts。
    */
   goal(op: GoalOp, objective?: string): Promise<TaskState["goal"]> {
     if (op === "get") return Promise.resolve(this.#host.goal.goal);
@@ -447,17 +543,93 @@ export class TspCommands {
       return this.#host.exclusive(() => this.#createGoal(text));
     }
     if (op === "drop") return this.#host.exclusive(() => this.#dropGoal());
+    return this.#host.exclusive(() => this.#pauseOrResumeGoal(op));
+  }
+
+  /**
+   * 调整当前目标的 token 预算：`budget` 是正整数，null = 清除预算（`/goal budget off`）。发 omp 的 `/goal budget <n|off>`，
+   * 等 omp 的确认回执（旧版 toast / omp 19.8 的 `omp.notice.info`）；omp 的警告行（没有进行中的目标 / 已暂停 / 目标模式关闭）、
+   * 错误行（非法预算）或其它状态回执都以原文 reject，目标状态不动。成功返回调整后从 omp 事实行 / 会话文件回读的目标。
+   */
+  setGoalBudget(budget: number | null): Promise<TaskState["goal"]> {
+    if (budget !== null && (!Number.isSafeInteger(budget) || budget <= 0))
+      return Promise.reject(new Error("goal token_budget must be a positive integer when provided"));
+    const text = goalBudgetCommand(budget === null ? { kind: "clear" } : { kind: "set", budget });
     return this.#host.exclusive(async () => {
-      await this.#runSlash(`/goal ${op}`, (toast) => GOAL_TOASTS[op].test(toast));
+      await this.#host.start();
+      const target = await this.#host.awaitComposer();
+      const session = this.#host.liveSession();
+      const statusesBefore = statusNodes(session.document);
+      const warningsBefore = warningLines(session.document);
+      const errorsBefore = errorLines(session.document);
+      session.sendEvent({ ev: "send", sf: target.sf, id: target.id, text });
+      await this.#host.awaitDocument(
+        (document) => {
+          const error = newErrorLine(document, errorsBefore);
+          if (error !== null) throw new Error(error);
+          const warning = [...warningLines(document)].find(([key]) => !warningsBefore.has(key))?.[1];
+          if (warning !== undefined) throw new Error(warning);
+          const notice = freshStatusNode(document, statusesBefore);
+          if (notice !== null) {
+            const ok =
+              budget === null ? GOAL_BUDGET_TOASTS.cleared.test(notice) : GOAL_BUDGET_TOASTS.set(budget).test(notice);
+            if (ok) return true;
+            throw new Error(notice);
+          }
+          return null;
+        },
+        CONFIRM_TIMEOUT_MS,
+        "omp did not confirm the goal budget",
+        false,
+      );
       return this.#host.goal.goal;
     });
+  }
+
+  /**
+   * `/goal pause|resume`：omp 19.8 在 native TSP 只改输入框卡片上的目标事实行（无 toast/notice），旧版同时发 toast。
+   * 以 TspGoalTracker 实际状态变化为准（暂停 → paused；恢复 → 离开 paused，预算耗尽的恢复成 budget-limited），
+   * 警告 / 错误 / 其它状态回执原文抛出，超时也算失败。
+   */
+  async #pauseOrResumeGoal(op: "pause" | "resume"): Promise<TaskState["goal"]> {
+    await this.#host.start();
+    const target = await this.#host.awaitComposer();
+    const session = this.#host.liveSession();
+    const tracker = this.#host.goal;
+    const before = tracker.goal;
+    const statusesBefore = statusNodes(session.document);
+    const warningsBefore = warningLines(session.document);
+    const errorsBefore = errorLines(session.document);
+    session.sendEvent({ ev: "send", sf: target.sf, id: target.id, text: `/goal ${op}` });
+    await this.#host.awaitDocument(
+      (document) => {
+        const error = newErrorLine(document, errorsBefore);
+        if (error !== null) throw new Error(error);
+        const warning = [...warningLines(document)].find(([key]) => !warningsBefore.has(key))?.[1];
+        if (warning !== undefined) throw new Error(warning);
+        const status = freshStatusNode(document, statusesBefore);
+        if (status !== null && !GOAL_TOASTS[op].test(status)) throw new Error(status);
+        const now = tracker.goal;
+        const changed =
+          op === "pause"
+            ? before?.status !== "paused" && now?.status === "paused"
+            : before?.status === "paused" && now !== null && now.status !== "paused";
+        return changed ? true : null;
+      },
+      CONFIRM_TIMEOUT_MS,
+      `omp did not confirm /goal ${op}`,
+      false,
+    );
+    return tracker.goal;
   }
 
   async #createGoal(objective: string): Promise<TaskState["goal"]> {
     await this.#host.start();
     const target = await this.#host.awaitComposer();
     const session = this.#host.liveSession();
-    const before = statusToastTexts(session.document);
+    const statusesBefore = statusNodes(session.document);
+    const warningsBefore = warningLines(session.document);
+    const errorsBefore = errorLines(session.document);
     const tracker = this.#host.goal;
     const hadGoal = tracker.goal !== null;
     tracker.expectObjective(objective);
@@ -465,8 +637,12 @@ export class TspCommands {
     try {
       await this.#host.awaitDocument(
         (document) => {
-          const fresh = freshToast(document, before);
-          if (fresh !== undefined) throw new Error(fresh);
+          const error = newErrorLine(document, errorsBefore);
+          if (error !== null) throw new Error(error);
+          const warning = [...warningLines(document)].find(([key]) => !warningsBefore.has(key))?.[1];
+          if (warning !== undefined) throw new Error(warning);
+          const status = freshStatusNode(document, statusesBefore);
+          if (status !== null) throw new Error(status);
           return !hadGoal && tracker.goal !== null ? true : null;
         },
         CONFIRM_TIMEOUT_MS,
@@ -483,22 +659,38 @@ export class TspCommands {
     await this.#host.start();
     const target = await this.#host.awaitComposer();
     const session = this.#host.liveSession();
-    const before = statusToastTexts(session.document);
+    const tracker = this.#host.goal;
+    const statusesBefore = statusNodes(session.document);
+    const warningsBefore = warningLines(session.document);
+    const errorsBefore = errorLines(session.document);
     session.sendEvent({ ev: "send", sf: target.sf, id: target.id, text: "/goal drop" });
     const prompt = await this.#host.awaitDocument(
       (document) => {
-        const found = findGoalDropPrompt(document);
-        if (found !== null) return found;
-        const fresh = freshToast(document, before);
-        if (fresh !== undefined) throw new Error(fresh);
-        return null;
+        const error = newErrorLine(document, errorsBefore);
+        if (error !== null) throw new Error(error);
+        const warning = [...warningLines(document)].find(([key]) => !warningsBefore.has(key))?.[1];
+        if (warning !== undefined) throw new Error(warning);
+        const status = freshStatusNode(document, statusesBefore);
+        if (status !== null) throw new Error(status);
+        return findGoalDropPrompt(document);
       },
       PICKER_TIMEOUT_MS,
       "omp did not ask to confirm dropping the goal",
     );
-    session.sendEvent({ ev: "activate", sf: prompt.sf, id: prompt.id, item: prompt.yes });
+    if (prompt.kind === "picker") session.sendEvent({ ev: "activate", sf: prompt.sf, id: prompt.id, item: prompt.yes });
+    else session.sendEvent({ ev: "action", sf: prompt.sf, id: prompt.yes.id, act: prompt.yes.act });
+    const warningsAtClick = warningLines(session.document);
+    const errorsAtClick = errorLines(session.document);
     await this.#host.awaitDocument(
-      (document) => (findGoalDropPrompt(document) === null && this.#host.goal.goal === null ? true : null),
+      (document) => {
+        const error = newErrorLine(document, errorsAtClick);
+        if (error !== null) throw new Error(error);
+        const warning = [...warningLines(document)].find(([key]) => !warningsAtClick.has(key))?.[1];
+        if (warning !== undefined) throw new Error(warning);
+        const status = freshStatusNode(document, statusesBefore);
+        if (status !== null && !GOAL_TOASTS.drop.test(status)) throw new Error(status);
+        return findGoalDropPrompt(document) === null && tracker.goal === null ? true : null;
+      },
       CONFIRM_TIMEOUT_MS,
       "omp did not confirm dropping the goal",
     );

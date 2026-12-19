@@ -6,7 +6,8 @@
 // cost.total，遇到 stopReason 不是 toolUse 的消息结算（被打断、出错的消息也结算）；耗时 = 该消息 completedAt − 开这一轮的用户消息
 // timestamp（≤0 当没有）。另外累计 cacheRead、cacheWrite（omp 的脚注不用，studio 悬停里的缓存命中率用；同样清零、结算）。
 // 每轮用量合一：这里是唯一一份解析（SessionExtrasAccumulator；整段文本和增量读文件都喂给它），
-// turn 里直接带 cost，文字由 turn-footer.ts 按 omp 的 `tLo` 写（`<$0.01`）。
+// turn 里直接带 cost，文字由 turn-footer.ts 按 omp 的 `formatTurnUsage` / `tLo` 写（`<$0.01`），并按 display.usage.enabled/items
+// 只显示用户选中的项（见 turn-footer.ts 的 resolveUsageItems）；没有用量（被打断/出错且 token、费用都为 0）的轮在这里就是 null，不画虚假零值行。
 import type { TspTurnFooter } from "../../shared/ipc.ts";
 import { finiteOrZero as finite, isRecord } from "../../shared/type-guards.ts";
 import { feedSessionText, type SessionEntryConsumer, type SessionFileEntry } from "./session-file-reader.ts";

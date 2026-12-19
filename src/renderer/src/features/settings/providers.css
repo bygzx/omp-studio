@@ -66,6 +66,17 @@
   gap: var(--space-1);
 }
 
+.pv-account-row {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.pv-account-row > .pv-account {
+  flex: 1;
+  min-width: 0;
+}
+
 .pv-account {
   display: flex;
   gap: var(--space-3);
@@ -82,6 +93,18 @@
   border-radius: var(--radius-control);
   box-shadow: var(--shadow-xs);
   transition: background-color var(--dur-instant) var(--ease-out);
+}
+
+.pv-account-main {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+  min-width: 0;
+}
+
+.pv-account-action {
+  color: var(--text-2);
+  white-space: nowrap;
 }
 
 .pv-account:hover:not(:disabled) {

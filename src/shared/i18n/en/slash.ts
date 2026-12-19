@@ -24,6 +24,7 @@ export const slash = {
   jobsKillUsage: "Usage: /jobs kill <id>|all",
   contextDesc: "View context usage and breakdown",
   todoDesc: "Show the todo board",
+  handoffDesc: "Hand off: /handoff --local saves a local handoff brief without calling the model",
   jobsEmpty: "This task has no background jobs yet",
   todoEmpty: "This task has no todos yet",
   contextEmpty: "omp has not reported context usage yet",

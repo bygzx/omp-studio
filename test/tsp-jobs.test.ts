@@ -6,17 +6,22 @@ import {
   agentStatuses,
   deriveJobTiles,
   deriveTspJobs,
+  findJobsDockRow,
   findJobsHudSeg,
   findJobsOverlayItem,
+  isHiddenDockJob,
+  isHudPlaceholderJob,
   JOBS_NODES,
   markJobsCancelled,
   mergeTspJobs,
   parseJobDuration,
+  runningJobs,
   sameJobs,
   type JobTile,
 } from "../src/shared/tsp/jobs.ts";
 import { NodeWatch } from "../src/shared/tsp/node-watch.ts";
 import type { Job } from "../src/shared/ui/jobs.ts";
+import { neverDrawn } from "../src/renderer/src/features/tsp/node-blank.ts";
 import { loadTspFixture, tspDocMessages, type TspRecordLine } from "./tsp-fixtures.ts";
 
 function docAt(name: string, count?: number): TspDocument {
@@ -189,7 +194,7 @@ describe("只在作业相关节点（JOBS_NODES）变了时合并：tsp-jobs-sto
   // jobs-bash-18126：弹窗开着时列表项的时长在走；jobs-kill：kill 之后弹窗列表项变成 Cancelled / Failed；
   // hub-steer：子代理作业的结束靠 agent 节点；jobs-chart：bash 跑完 hud 胶囊消失。
   // 这几份录制本来就是录作业的（hud 胶囊每秒换悬停卡片、agent 节点一直在更新），跳过的比例远低于普通对话的流式输出。
-  it.each(["jobs-bash-18126", "jobs-kill", "hub-steer", "jobs-chart"])(
+  it.each(["jobs-bash-18126", "jobs-kill", "hub-steer", "jobs-chart", "jobs-19-8"])(
     "%s：每条消息之后的作业和每条都合并一样，但跳过了无关的消息",
     (name) => {
       const every = replayMerged(name);
@@ -273,6 +278,299 @@ describe("/jobs 弹窗列表项的 title：状态 · 类型 · id 在最后一�
       status,
       durationMs: 12_500,
     });
+  });
+});
+
+describe("jobs-19-8 录制（omp 19.8：omp.jobs.tabs + 可读 id）", () => {
+  const TAB_NODE = "layer/0/0/bar/tabs";
+
+  /** 把 fixture 的 tabs 节点 items 换成给定列表。 */
+  function withTabs(doc: TspDocument, items: readonly Record<string, unknown>[]): void {
+    applyMessage(doc, {
+      verb: "f",
+      body: { sf: "s:1", s: 999, ops: [["set", TAB_NODE, { items }]] },
+    } as unknown as Parameters<typeof applyMessage>[1]);
+  }
+
+  it("弹窗 tabs：运行中 / 已完成都能读，时长、可读 bash id 和命令来自 tabs 项", () => {
+    const doc = docAt("jobs-19-8", 12);
+    const jobs = deriveTspJobs(doc, agentStatuses(doc), 100_000);
+    expect(jobs).toEqual([
+      {
+        id: "sleep-3",
+        type: "bash",
+        label: "sleep 30",
+        status: "running",
+        startedAt: 96_900,
+        durationMs: null,
+        output: null,
+      },
+      {
+        id: "sleep-1",
+        type: "bash",
+        label: "sleep 2",
+        status: "completed",
+        startedAt: 100_000,
+        durationMs: 2000,
+        output: null,
+      },
+    ]);
+    expect(runningJobs(jobs).map((job) => job.id)).toEqual(["sleep-3"]);
+    expect(findJobsOverlayItem(doc, "sleep-1")).toEqual({
+      sf: "s:1",
+      list: TAB_NODE,
+      item: "sleep-1",
+    });
+    expect(findJobsOverlayItem(doc, "sleep-9")).toBeNull();
+    // hud 总数造出来的占位 id 打开弹窗时选第一个运行中的真实作业。
+    expect(findJobsOverlayItem(doc, "hud:1", true)).toEqual({
+      sf: "s:1",
+      list: TAB_NODE,
+      item: "sleep-3",
+    });
+  });
+
+  it("选中已完成作业后详情给出命令和输出", () => {
+    const doc = docAt("jobs-19-8");
+    expect(findJobsOverlayItem(doc, "sleep-1")).toEqual({ sf: "s:1", list: TAB_NODE, item: "sleep-1" });
+    const nodes = [...(doc.surfaces.get("s:1")?.nodes.values() ?? [])];
+    expect(nodes.filter((node) => node.p.role === "omp.jobs.command").map((node) => node.p.text)).toContain("sleep 2");
+    expect(nodes.filter((node) => node.p.role === "omp.jobs.output").map((node) => node.p.text)).toEqual(["exit 0"]);
+  });
+
+  it("tabs 状态 / 时长 / 类型：可读 id 不再只靠 bg_数字，子代理、bash、eval、task 不混算", () => {
+    const doc = docAt("jobs-19-8", 12);
+    withTabs(doc, [
+      {
+        id: "sleep-3",
+        icon: "bash",
+        label: "sleep 30",
+        badge: "3.1s",
+        tone: "pending",
+        title: "sleep 30\nRunning · bash · sleep-3",
+        close: "Cancel job: sleep 30",
+      },
+      {
+        id: "eval-js",
+        icon: "jobs",
+        label: "count rows",
+        badge: "1m 12s",
+        tone: "error",
+        title: "count rows\nFailed · eval · eval-js",
+      },
+      {
+        id: "scan",
+        icon: "jobs",
+        label: "Security scan",
+        badge: "305ms",
+        tone: "muted",
+        title: "Security scan\nCancelled · task · scan",
+      },
+      {
+        id: "audit-1",
+        icon: "agent",
+        label: "Audit",
+        badge: "2.0s",
+        tone: "success",
+        title: "Audit\nDone · task · audit-1",
+      },
+      {
+        id: "sleep-7",
+        icon: "bash",
+        label: "sleep 7",
+        badge: "1.0s",
+        tone: "pending",
+      },
+    ]);
+    const agents = new Map([["audit-1", "completed" as const]]);
+    const jobs = deriveTspJobs(doc, agents, 100_000);
+    expect(jobs.map((job) => [job.id, job.type, job.status, job.durationMs])).toEqual([
+      ["sleep-3", "bash", "running", null],
+      ["eval-js", "eval", "failed", 72_000],
+      ["scan", "task", "cancelled", 305],
+      ["audit-1", "agent", "completed", 2000],
+      ["sleep-7", "bash", "running", null],
+    ]);
+    // 子代理不算药丸里的作业；eval、非子代理 task、bash 都算。
+    expect(runningJobs(jobs).map((job) => job.id)).toEqual(["sleep-3", "sleep-7"]);
+    expect(jobs.find((job) => job.id === "sleep-7")?.startedAt).toBe(99_000);
+  });
+
+  it("逐批合并：弹窗未开时 hud 总数先给占位，tabs 出现后替换成真实作业，运行中开始时间沿用", () => {
+    const doc = createDocument();
+    let jobs: Job[] = [];
+    let now = 100_000;
+    let sawPlaceholders = false;
+    let sawTabs = false;
+    for (const { message } of tspDocMessages(loadTspFixture("jobs-19-8"))) {
+      applyMessage(doc, message);
+      now += 1000;
+      const agents = agentStatuses(doc);
+      jobs = mergeTspJobs(jobs, deriveTspJobs(doc, agents, now), agents, now);
+      if (jobs.some((job) => isHudPlaceholderJob(job.id))) sawPlaceholders = true;
+      if (jobs.some((job) => job.id === "sleep-3")) sawTabs = true;
+    }
+    expect(sawPlaceholders).toBe(true);
+    expect(sawTabs).toBe(true);
+    expect(jobs.map((job) => [job.id, job.status, job.durationMs])).toEqual([
+      ["sleep-3", "running", null],
+      ["sleep-1", "completed", 2000],
+    ]);
+    expect(jobs.every((job) => !isHudPlaceholderJob(job.id))).toBe(true);
+    expect(jobs[0]?.startedAt).toBeLessThan(now - 3000);
+  });
+});
+
+describe("omp 19.8 dock omp.hud.jobs（features 声明 jobs）与旧 hud 回退", () => {
+  function addDock(doc: TspDocument, rows: readonly Record<string, unknown>[], more = 0): void {
+    const ops: unknown[] = [
+      ["add", "dock/jobs", "dock", null, { id: "dock/jobs", k: "col", p: { role: "omp.hud.jobs" } }],
+    ];
+    for (const row of rows) ops.push(["add", row.id, "dock/jobs", null, row]);
+    if (more > 0) {
+      ops.push([
+        "add",
+        "dock/jobs/more",
+        "dock/jobs",
+        null,
+        {
+          id: "dock/jobs/more",
+          k: "row",
+          p: { role: "omp.hud.job.more", actions: { click: "jobs.open" } },
+          c: [
+            {
+              id: "dock/jobs/more/text",
+              k: "text",
+              p: { spans: [{ t: `+${more} more`, s: "dim" }], wrap: "none" },
+            },
+          ],
+        },
+      ]);
+    }
+    applyMessage(doc, {
+      verb: "f",
+      body: { sf: "s:1", s: 998, ops },
+    } as unknown as Parameters<typeof applyMessage>[1]);
+  }
+
+  function dockRow(id: string, ref: string, label: string, age: number): Record<string, unknown> {
+    return {
+      id,
+      k: "row",
+      p: {
+        role: "omp.hud.job",
+        ref,
+        status: "running",
+        actions: { click: `jobs.open=${ref}`, menu: [] },
+      },
+      c: [
+        { id: `${id}/name`, k: "text", p: { role: "omp.hud.job.name", text: label, title: label, wrap: "none" } },
+        { id: `${id}/tail`, k: "text", p: { role: "omp.hud.job.tail", spans: [], wrap: "none" } },
+        { id: `${id}/time`, k: "elapsed", p: { role: "omp.hud.job.time", age, format: "short" } },
+      ],
+    };
+  }
+
+  function consoleRow(id: string, consoleId: string): Record<string, unknown> {
+    return {
+      id,
+      k: "row",
+      p: {
+        role: "omp.hud.job",
+        status: "running",
+        actions: {
+          click: `console.show=${consoleId}`,
+          menu: [
+            { id: `console.show=${consoleId}`, label: "Show console" },
+            { id: `console.kill=${consoleId}`, label: "Force kill", danger: true },
+          ],
+        },
+      },
+      c: [
+        { id: `${id}/icon`, k: "icon", p: { role: "omp.hud.job.icon", name: "bash" } },
+        { id: `${id}/name`, k: "text", p: { role: "omp.hud.job.name", text: "bun run dev", title: "bun run dev" } },
+        { id: `${id}/time`, k: "elapsed", p: { role: "omp.hud.job.time", age: 5000, format: "short" } },
+      ],
+    };
+  }
+
+  it("dock 逐作业行给出运行中作业的 id / 命令 / 开始时间，缩略终端不算作业，jobs.open/cancel 定位到行", () => {
+    const doc = docAt("jobs-19-8", 8);
+    addDock(doc, [
+      dockRow("dock/jobs/a", "sleep-3", "sleep 30", 3100),
+      dockRow("dock/jobs/b", "sleep-1", "sleep 2", 2000),
+      consoleRow("dock/jobs/c", "console-1"),
+    ]);
+    const jobs = deriveTspJobs(doc, agentStatuses(doc), 100_000);
+    expect(jobs).toEqual([
+      {
+        id: "sleep-3",
+        type: "task",
+        label: "sleep 30",
+        status: "running",
+        startedAt: 96_900,
+        durationMs: null,
+        output: null,
+      },
+      {
+        id: "sleep-1",
+        type: "task",
+        label: "sleep 2",
+        status: "running",
+        startedAt: 98_000,
+        durationMs: null,
+        output: null,
+      },
+    ]);
+    expect(runningJobs(jobs)).toHaveLength(2);
+    expect(findJobsDockRow(doc, "sleep-3")).toEqual({ sf: "s:1", id: "dock/jobs/a" });
+    expect(findJobsDockRow(doc, "console-1")).toBeNull();
+    // dock 给了逐作业行时不再按 hud 第一行的总数补占位（不重复）。
+    expect(jobs.some((job) => isHudPlaceholderJob(job.id))).toBe(false);
+    // 原生逐作业行不画（和 studio 药丸重复），缩略终端行照画（console.show / console.kill 可点）。
+    const surface = doc.surfaces.get("s:1")!;
+    const jobNode = surface.nodes.get("dock/jobs/a")!;
+    const consoleNode = surface.nodes.get("dock/jobs/c")!;
+    expect(isHiddenDockJob(jobNode)).toBe(true);
+    expect(isHiddenDockJob(consoleNode)).toBe(false);
+    expect(neverDrawn(jobNode, surface)).toBe(true);
+    expect(neverDrawn(consoleNode, surface)).toBe(false);
+  });
+
+  it("dock 的 +N more 用占位补足总数；旧版 hud 胶囊行与 dock 同一作业去重（dock 的命令覆盖旧行）", () => {
+    const doc = docAt("jobs-19-8", 8);
+    addDock(doc, [dockRow("dock/jobs/a", "sleep-3", "sleep 30", 3100)], 1);
+    const withMore = deriveTspJobs(doc, agentStatuses(doc), 100_000);
+    expect(withMore.map((job) => job.id)).toEqual(["sleep-3", "hud:1"]);
+    expect(runningJobs(withMore)).toHaveLength(2);
+
+    const old = docAt("jobs-chart", 60);
+    addDock(old, [dockRow("dock/jobs/a", "bg_1", "npx playwright test", 5000)]);
+    const deduped = deriveTspJobs(old, agentStatuses(old), 100_000);
+    expect(deduped.map((job) => [job.id, job.type, job.label])).toEqual([["bg_1", "bash", "npx playwright test"]]);
+  });
+
+  it("未声明 jobs 特性（没有 dock 行）时回退 omp.hud.seg：19.8 只剩总数给占位，旧版逐作业行照旧", () => {
+    const fallback = deriveTspJobs(docAt("jobs-19-8", 8), new Map(), 5000);
+    expect(fallback.map((job) => [job.id, job.status, job.label])).toEqual([
+      ["hud:1", "running", "background job"],
+      ["hud:2", "running", "background job"],
+    ]);
+    expect(fallback.every((job) => isHudPlaceholderJob(job.id))).toBe(true);
+    expect(runningJobs(fallback)).toHaveLength(2);
+
+    const old = deriveTspJobs(docAt("jobs-chart", 60), new Map(), 5000);
+    expect(old.map((job) => [job.id, job.type, job.label])).toEqual([["bg_1", "bash", "npx playwright test"]]);
+    expect(old.some((job) => isHudPlaceholderJob(job.id))).toBe(false);
+
+    // 旧版 hud 胶囊的第一行总数把子代理也算进去：逐作业行齐全时不能按总数补占位。
+    const hub = docAt("hub-steer", 120);
+    const hubJobs = deriveTspJobs(hub, agentStatuses(hub), 1);
+    expect(hubJobs.map((job) => [job.id, job.type])).toEqual([
+      ["Alpha", "agent"],
+      ["Beta", "agent"],
+    ]);
+    expect(hubJobs.some((job) => isHudPlaceholderJob(job.id))).toBe(false);
   });
 });
 

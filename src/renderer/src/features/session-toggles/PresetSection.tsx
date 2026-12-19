@@ -1,9 +1,20 @@
-// 模型选择器里的"预设"一行（/modelpreset）：下拉列出配置项 modelPresets 里的预设，选一个就应用（`/modelpreset switch`：omp 像模型选择器一样把各角色的模型写进配置，并切换当前会话；见 omp models.md）；
-// "把当前设置存为预设…"输入名字后保存（`/modelpreset save`，omp 自己写全局配置）。switch 的名字可以含单个空格（omp 18.12.5 实测：参数按空白切开再用单个空格拼回）；
+// 模型选择器里的"预设"一行（/modelpreset）：配置 modelPreset 是新会话的默认预设（omp 19.6 起 /modelpreset switch 只写它，
+// 预设按角色覆盖 modelRoles，未写的角色回退配置，null 去掉角色；不再重写整张角色表）。下拉列出 modelPresets 里的预设，
+// 选一个 = /modelpreset switch <名字>；选"无预设" = /modelpreset clear（清掉 modelPreset，会话回到配置角色）。
+// 当前默认预设显示在下面（没有 / 指向已删除的预设也写明）；"把当前设置存为预设…"输入名字后保存（/modelpreset save）。
+// switch 的名字可以含单个空格（omp 18.12.5 实测：参数按空白切开再用单个空格拼回）；
 // 只有连续空格、首尾空白、控制字符的名字 omp 找不到，这种预设仍在下拉里，选了不执行，第二行写原因。
 import { useEffect, useState } from "react";
 import type { TaskId } from "../../../../shared/ipc.ts";
-import { listModelPresets, presetNameUsable, presetRefUsable } from "../../../../shared/omp-output/toggles.ts";
+import {
+  listModelPresets,
+  modelPresetChoice,
+  modelPresetOptionValue,
+  modelPresetSelection,
+  NO_MODEL_PRESET,
+  presetNameUsable,
+  presetRefUsable,
+} from "../../../../shared/omp-output/toggles.ts";
 import { useT } from "../../i18n/use-t.ts";
 import { Button, TextField } from "../../ui/controls.tsx";
 import { reportOmpError } from "../../ui/errors.ts";
@@ -15,6 +26,13 @@ import "./toggles.css";
 export function PresetSection({ taskId, onApplied }: { taskId: TaskId; onApplied?: () => void }) {
   const t = useT();
   const presets = listModelPresets(useOmpConfigValue("modelPresets"));
+  const selection = modelPresetSelection(useOmpConfigValue("modelPreset"), presets);
+  const currentText =
+    selection.missing !== null
+      ? t("toggles.presets.missing", { name: selection.missing })
+      : selection.current !== null
+        ? t("toggles.presets.current", { name: selection.current })
+        : t("toggles.presets.none");
   const [busy, setBusy] = useState(false);
   const [naming, setNaming] = useState(false);
   const [name, setName] = useState("");
@@ -32,8 +50,16 @@ export function PresetSection({ taskId, onApplied }: { taskId: TaskId; onApplied
   const apply = (preset: string) =>
     run(async () => {
       await runToggleCommand(taskId, { kind: "modelPreset", op: "switch", name: preset });
-      // omp 把预设里各角色的模型写进了配置：重读快照（设置页、角色表跟着更新）。
-      await loadOmpConfig();
+      // omp 只写了 modelPreset（新会话默认预设）并切换当前会话：重读快照，当前预设和设置页跟着更新。
+      await loadOmpConfig(true);
+      onApplied?.();
+    });
+
+  const clear = () =>
+    run(async () => {
+      await runToggleCommand(taskId, { kind: "modelPreset", op: "clear" });
+      // omp 清掉 modelPreset 并让当前会话回到配置角色：重读快照，当前预设显示为无预设。
+      await loadOmpConfig(true);
       onApplied?.();
     });
 
@@ -45,8 +71,8 @@ export function PresetSection({ taskId, onApplied }: { taskId: TaskId; onApplied
     }
     run(async () => {
       await runToggleCommand(taskId, { kind: "modelPreset", op: "save", name: trimmed });
-      // omp 写了全局配置：重读快照，列表里就有新预设（设置页的 omp 分组也跟着更新）。
-      await loadOmpConfig();
+      // omp 写了全局预设（并把当前会话切到它，不改 modelPreset）：重读快照，列表里就有新预设。
+      await loadOmpConfig(true);
       setNaming(false);
       setName("");
     });
@@ -96,27 +122,39 @@ export function PresetSection({ taskId, onApplied }: { taskId: TaskId; onApplied
             </>
           ) : (
             <>
-              {presets.length > 0 && (
-                <Select<string>
-                  size="sm"
-                  value=""
-                  label={t("toggles.presets")}
-                  placeholder={t("toggles.presets.choose")}
-                  testId="model-preset-select"
-                  disabled={busy}
-                  options={presets.map((preset) => {
+              <Select<string>
+                size="sm"
+                value={selection.value}
+                label={t("toggles.presets")}
+                placeholder={t("toggles.presets.choose")}
+                testId="model-preset-select"
+                disabled={busy}
+                options={[
+                  { value: NO_MODEL_PRESET, label: t("toggles.presets.noPreset") },
+                  ...(selection.missing !== null
+                    ? [
+                        {
+                          value: modelPresetOptionValue(selection.missing),
+                          label: selection.missing,
+                          note: t("toggles.presets.missingNote"),
+                        },
+                      ]
+                    : []),
+                  ...presets.map((preset) => {
                     const summary = [preset.model, preset.thinkingLevel].filter((part) => part !== null).join(" · ");
                     return {
-                      value: preset.name,
+                      value: modelPresetOptionValue(preset.name),
                       label: preset.name,
                       note: presetRefUsable(preset.name) ? summary || undefined : t("toggles.presets.nameUnusable"),
                     };
-                  })}
-                  onChange={(preset) => {
-                    if (presetRefUsable(preset)) apply(preset);
-                  }}
-                />
-              )}
+                  }),
+                ]}
+                onChange={(value) => {
+                  const choice = modelPresetChoice(value, selection, presets);
+                  if (choice.kind === "clear") clear();
+                  else if (choice.kind === "switch") apply(choice.name);
+                }}
+              />
               <Button
                 variant="quiet"
                 size="sm"
@@ -129,6 +167,11 @@ export function PresetSection({ taskId, onApplied }: { taskId: TaskId; onApplied
             </>
           )}
         </div>
+        {!naming && (
+          <p className="mp-hint" data-testid="model-preset-current">
+            {currentText}
+          </p>
+        )}
         {invalid && (
           <p className="ui-help" data-tone="error">
             {t("toggles.presets.nameInvalid")}

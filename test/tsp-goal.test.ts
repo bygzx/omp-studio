@@ -9,8 +9,11 @@ import { parseGoalSession } from "../src/shared/omp-output/goal.ts";
 import { applyMessage, createDocument, type TspDocument } from "../src/shared/tsp/document.ts";
 import { statusToastTexts } from "../src/shared/tsp/composer-state.ts";
 import {
+  GOAL_BUDGET_TOASTS,
   GOAL_TOASTS,
   findGoalDropPrompt,
+  goalBudgetCommand,
+  parseGoalBudgetInput,
   parseTokenLabel,
   type GoalDropPrompt,
   taskGoalFromFact,
@@ -72,6 +75,36 @@ function factSequence(steps: readonly Step[]): string[] {
   return out;
 }
 
+describe("parseGoalBudgetInput：预算输入校验", () => {
+  it("正整数（忽略首尾空白）和 off（不分大小写）", () => {
+    expect(parseGoalBudgetInput(" 5000 ")).toEqual({ kind: "set", budget: 5000 });
+    expect(parseGoalBudgetInput("1")).toEqual({ kind: "set", budget: 1 });
+    expect(parseGoalBudgetInput("off")).toEqual({ kind: "clear" });
+    expect(parseGoalBudgetInput(" OFF ")).toEqual({ kind: "clear" });
+  });
+
+  it("空值、非数字、非法范围分别给出原因", () => {
+    expect(parseGoalBudgetInput("")).toEqual({ kind: "invalid", reason: "empty" });
+    expect(parseGoalBudgetInput("   ")).toEqual({ kind: "invalid", reason: "empty" });
+    expect(parseGoalBudgetInput("many")).toEqual({ kind: "invalid", reason: "not-number" });
+    expect(parseGoalBudgetInput("12abc")).toEqual({ kind: "invalid", reason: "not-number" });
+    expect(parseGoalBudgetInput("0")).toEqual({ kind: "invalid", reason: "range" });
+    expect(parseGoalBudgetInput("-5")).toEqual({ kind: "invalid", reason: "range" });
+    expect(parseGoalBudgetInput("1.5")).toEqual({ kind: "invalid", reason: "range" });
+    expect(parseGoalBudgetInput("1e3")).toEqual({ kind: "invalid", reason: "range" });
+    expect(parseGoalBudgetInput("99999999999999999999")).toEqual({ kind: "invalid", reason: "range" });
+  });
+
+  it("发给 omp 的命令和成功 toast 的匹配", () => {
+    expect(goalBudgetCommand({ kind: "set", budget: 5000 })).toBe("/goal budget 5000");
+    expect(goalBudgetCommand({ kind: "clear" })).toBe("/goal budget off");
+    expect(GOAL_BUDGET_TOASTS.set(5000).test("Goal budget set to 5000.")).toBe(true);
+    expect(GOAL_BUDGET_TOASTS.set(5000).test("Goal budget set to 1500.")).toBe(false);
+    expect(GOAL_BUDGET_TOASTS.cleared.test("Goal budget cleared.")).toBe(true);
+    expect(GOAL_BUDGET_TOASTS.cleared.test("Goal budget set to 5000.")).toBe(false);
+  });
+});
+
 describe("parseTokenLabel：omp 的缩写数字", () => {
   it.each([
     ["0", 0],
@@ -127,10 +160,10 @@ describe("目标事实行：goal-pause-resume（omp 18.12.5）", () => {
 describe("目标事实行：goal-drop（omp 18.12.5）", () => {
   const { steps, events } = replay("goal-drop");
 
-  it("`/goal drop` 打开 Yes / No 确认选择器，Yes 的 id 是 0", () => {
+  it("`/goal drop` 打开 Yes / No 确认选择器，Yes 的 id 是 0、No 是 1", () => {
     const prompts = steps.filter((step) => step.drop !== null);
     expect(prompts.length).toBeGreaterThan(0);
-    expect(prompts[0]?.drop).toMatchObject({ yes: "0" });
+    expect(prompts[0]?.drop).toMatchObject({ kind: "picker", yes: "0", no: "1" });
     expect(prompts[0]?.state.composer).toBe(false);
   });
 
@@ -152,6 +185,73 @@ describe("目标事实行：goal-drop（omp 18.12.5）", () => {
   it("目标完成（agent 自己结束）后事实行也消失", () => {
     const sequence = factSequence(steps);
     expect(sequence[sequence.length - 1]).toBe("none");
+  });
+});
+
+describe("目标确认框：omp 19.8 的 omp.overlay.hook-confirm", () => {
+  function confirmDocument(title = "Drop goal?"): TspDocument {
+    const doc = createDocument();
+    applyMessage(doc, {
+      verb: "o",
+      body: { id: "s:1", mode: "inline", title: "omp", role: "omp.session" },
+    } as never);
+    applyMessage(doc, {
+      verb: "f",
+      body: {
+        sf: "s:1",
+        s: 1,
+        ops: [
+          ["add", "main", "s:1", null, { id: "main", k: "col" }],
+          ["add", "dock", "s:1", null, { id: "dock", k: "col" }],
+          ["add", "layer", "s:1", null, { id: "layer", k: "col" }],
+          ["add", "dialog", "dock", null, { id: "dialog", k: "col", p: { role: "omp.dock.dialog" } }],
+          ["add", "confirm", "dialog", null, { id: "confirm", k: "col", p: { role: "omp.overlay.hook-confirm" } }],
+          [
+            "add",
+            "confirm/title",
+            "confirm",
+            null,
+            { id: "confirm/title", k: "text", p: { role: "omp.hook-select.title", spans: [{ t: title }] } },
+          ],
+          [
+            "add",
+            "confirm/no",
+            "confirm",
+            null,
+            { id: "confirm/no", k: "button", p: { role: "omp.btn", text: "No", actions: { click: "pick:1" } } },
+          ],
+          [
+            "add",
+            "confirm/yes",
+            "confirm",
+            null,
+            { id: "confirm/yes", k: "button", p: { role: "omp.btn", text: "Yes", actions: { click: "pick:0" } } },
+          ],
+        ],
+      },
+    } as never);
+    return doc;
+  }
+
+  it("识别 dock 里的 hook-confirm：Yes 是 pick:0 按钮、No 是 pick:1 按钮", () => {
+    const doc = confirmDocument();
+    expect(findGoalDropPrompt(doc)).toEqual({
+      kind: "confirm",
+      sf: "s:1",
+      id: "confirm",
+      yes: { id: "confirm/yes", act: "pick:0" },
+      no: { id: "confirm/no", act: "pick:1" },
+    });
+  });
+
+  it("标题不是 Drop goal? 的确认框不算；删除确认框后清空", () => {
+    expect(findGoalDropPrompt(confirmDocument("Delete something?"))).toBeNull();
+    const doc = confirmDocument();
+    applyMessage(doc, {
+      verb: "f",
+      body: { sf: "s:1", s: 2, ops: [["del", "dialog"]] },
+    } as never);
+    expect(findGoalDropPrompt(doc)).toBeNull();
   });
 });
 

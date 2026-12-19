@@ -35,6 +35,17 @@ export const usage = {
   "quota.credits.expired": "已过期",
   "quota.credits.unavailable": "暂不可用：{reason}",
   "quota.accountUnavailable": "{account}：取不到用量",
+  "session.aiu": "AI Credits（上报）",
+  "session.aiuTip": "服务端上报的本会话 AI credits（1 AIU = 1 credit）",
+  "session.aiuLowerBound": {
+    one: "下限：{count} 次调用没有计费帧",
+    other: "下限：{count} 次调用没有计费帧",
+  },
+  "session.tokensMissing": {
+    one: "下限：{count} 次调用没有上报 token，token 和美元可能少算",
+    other: "下限：{count} 次调用没有上报 token，token 和美元可能少算",
+  },
+  "session.wholeAiu": "含压缩前共 {aiu} AI Credits",
   heatmap: "活动",
   "heatmap.syncing": "同步中…",
   "heatmap.failed": "没能读取统计数据：{message}",

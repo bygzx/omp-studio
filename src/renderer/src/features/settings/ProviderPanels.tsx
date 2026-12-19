@@ -1,12 +1,17 @@
 // 提供商登录对话框里的几种内容：OAuth 进度、选账号、输入 API key、失败。状态和动作都由 ProviderFlowDialog 持有，这里只画正文；按钮在对话框页脚。
 import { useEffect, useState } from "react";
 import type { LoginEvent, TavilyKeyUsage } from "../../../../shared/ipc.ts";
-import type { LogoutAccount } from "../../../../shared/omp-wire/rpc-wire.generated.ts";
+import type {
+  LogoutAccount,
+  LogoutAccountConnection,
+  LogoutResult,
+} from "../../../../shared/omp-wire/rpc-wire.generated.ts";
 import type { ProviderKeyEnv } from "../../../../shared/provider-keys.ts";
+import type { TFunction } from "../../../../shared/i18n/index.ts";
 import { useLocale, useT } from "../../i18n/use-t.ts";
-import { Badge, Button, FormField, IconButton, Textarea, TextField } from "../../ui/controls.tsx";
+import { Badge, Button, FormField, IconButton, Notice, Textarea, TextField } from "../../ui/controls.tsx";
 import { CopyGlyph, useCopy } from "../../ui/CopyGlyph.tsx";
-import { describeError } from "../../ui/errors.ts";
+import { describeError, reportError } from "../../ui/errors.ts";
 // 额度行和输入框旁"用量"对话框同一套样式（.uq-limit）。
 import "../composer/usage.css";
 
@@ -28,7 +33,73 @@ export type Flow =
   | { kind: "accounts" }
   | { kind: "key" }
   /** 应用内终端登录：临时 omp 的登录窗（TerminalLoginBody）。 */
-  | { kind: "terminal" };
+  | { kind: "terminal" }
+  /** 登出返回了警告（provider 撤销失败或仍有别的凭据来源）：本机凭据已删，但不能当完整成功。 */
+  | ({ kind: "logout-result" } & LogoutOutcome);
+
+/** 登出后要展示的结果：provider 名称、撤销失败原因、仍能取到凭据的来源、omp 给的连接信息。 */
+export interface LogoutOutcome {
+  providerName: string;
+  signOutError?: string | undefined;
+  remainingSource?: string | undefined;
+  connection?: LogoutAccountConnection | undefined;
+}
+
+/** 只放行 http/https（和主进程 parseExternalUrl 同一白名单）；不合格的地址不画成链接。 */
+export function externalLink(url: string): string | null {
+  if (!URL.canParse(url)) return null;
+  const parsed = new URL(url);
+  return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.href : null;
+}
+
+/** 登出返回体里需要提示的字段；都没有才是完整成功。空串按没有处理。 */
+export function logoutWarnings(result: LogoutResult): Pick<LogoutOutcome, "signOutError" | "remainingSource"> | null {
+  const signOutError =
+    result.signOutError !== undefined && result.signOutError.trim() !== "" ? result.signOutError : undefined;
+  const remainingSource =
+    result.remainingSource !== undefined && result.remainingSource.trim() !== "" ? result.remainingSource : undefined;
+  if (signOutError === undefined && remainingSource === undefined) return null;
+  return {
+    ...(signOutError !== undefined && { signOutError }),
+    ...(remainingSource !== undefined && { remainingSource }),
+  };
+}
+
+function openExternal(t: TFunction, url: string): void {
+  void window.studio.openExternal(url).catch((error: unknown) => reportError(t, error));
+}
+
+/** 登出结果正文：先写本机凭据已删除，再分别写 provider 撤销失败和仍能取到凭据的来源；有 manage 链接时按 omp 返回展示。 */
+export function LogoutResultBody({ providerName, signOutError, remainingSource, connection }: LogoutOutcome) {
+  const t = useT();
+  const manage = connection?.manage;
+  const manageUrl = manage === undefined ? null : externalLink(manage.url);
+  return (
+    <div className="pv-flow" data-testid="logout-result">
+      <p className="pv-text" data-testid="logout-local-removed">
+        {t("login.logout.localRemoved")}
+      </p>
+      {signOutError !== undefined && (
+        <Notice tone="warning" testId="logout-signout-error">
+          {t("login.logout.providerFailed", { message: signOutError })}
+        </Notice>
+      )}
+      {remainingSource !== undefined && (
+        <Notice tone="warning" testId="logout-remaining-source">
+          {t("login.logout.remainingSource", { provider: providerName, source: remainingSource })}
+        </Notice>
+      )}
+      {manage !== undefined && manageUrl !== null && (
+        <div className="pv-line">
+          {signOutError !== undefined && <span className="pv-text pv-muted">{t("login.logout.manageHint")}</span>}
+          <Button size="sm" onClick={() => openExternal(t, manageUrl)} testId="logout-manage">
+            {manage.label}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function LoginBody({
   flow,
@@ -112,28 +183,42 @@ export function AccountsBody({
     <div className="pv-flow">
       <p className="pv-text">{t("login.chooseAccount")}</p>
       <div className="pv-accounts">
-        {accounts.map((account) => (
-          <button
-            key={account.credentialId}
-            type="button"
-            className="pv-account"
-            disabled={busy}
-            onClick={() => onPick(account.credentialId)}
-          >
-            <span>
-              {account.label}
-              {account.active && (
-                <>
-                  {" "}
-                  <Badge tone="accent" testId={`account-active-${account.credentialId}`}>
-                    {t("login.accountActive")}
-                  </Badge>
-                </>
+        {accounts.map((account) => {
+          const connection = account.connection;
+          const manage = connection?.manage;
+          const manageUrl = manage === undefined ? null : externalLink(manage.url);
+          return (
+            <div key={account.credentialId} className="pv-account-row">
+              <button type="button" className="pv-account" disabled={busy} onClick={() => onPick(account.credentialId)}>
+                <span className="pv-account-main">
+                  <span>
+                    {account.label}
+                    {account.active && (
+                      <>
+                        {" "}
+                        <Badge tone="accent" testId={`account-active-${account.credentialId}`}>
+                          {t("login.accountActive")}
+                        </Badge>
+                      </>
+                    )}
+                  </span>
+                  <span className="pv-muted">{account.detail}</span>
+                </span>
+                {connection !== undefined && <span className="pv-account-action">{connection.disconnectLabel}</span>}
+              </button>
+              {manage !== undefined && manageUrl !== null && (
+                <Button
+                  size="sm"
+                  variant="quiet"
+                  onClick={() => openExternal(t, manageUrl)}
+                  testId={`account-manage-${account.credentialId}`}
+                >
+                  {manage.label}
+                </Button>
               )}
-            </span>
-            <span className="pv-muted">{account.detail}</span>
-          </button>
-        ))}
+            </div>
+          );
+        })}
       </div>
     </div>
   );

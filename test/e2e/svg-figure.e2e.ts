@@ -1,5 +1,7 @@
-// 回复里的 ```svg 图按 studio 的主题画（docs/architecture/conversation.md「svg 图」）：omp 在 TSP 里只发它按自己终端主题
-// 栅格化的 PNG，studio 从会话文件找回源码自己画，切主题跟着换色。
+// 回复里的 ```svg 图按 studio 的主题画（docs/architecture/conversation.md「svg 图」）。
+// omp 19.8 的 TSP 直接把带 ```svg 围栏的 Markdown 发给终端（CodeBlock 按主题画）；更早的 omp 发按自己终端主题
+// 栅格化的 PNG（role omp.figure.svg），studio 从会话文件找回源码自己画。两条路最后都是按当前主题换好色的
+// `<img src="data:image/svg+xml…">`，切主题跟着换色。
 // 真实 omp（PATH 上的）+ 临时 PI_CODING_AGENT_DIR + 本地假的 OpenAI 兼容服务（回一段带两张 svg 图的回复）；不连任何真实服务。
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -22,10 +24,14 @@ const REPLY = [
   "```",
 ].join("\n");
 
+/** TSP 图节点（旧 omp）和回答里的 ```svg 代码块（omp 19.8）都画成 `<img>`。 */
+const FIGURE_IMG =
+  '[data-testid="tsp-view"] [data-role="omp.figure.svg"] img, [data-testid="tsp-view"] [data-testid="codeblock-figure"]';
+
 /** 页面上第 n 张图的 svg 源码（`data:` URL 解开）；还是 omp 的 PNG（`blob:`）时为 null。 */
 function figureSvg(page: Page, nth: number): Promise<string | null> {
   return page
-    .locator('[data-testid="tsp-view"] [data-role="omp.figure.svg"] img')
+    .locator(FIGURE_IMG)
     .nth(nth)
     .evaluate((img) => {
       const src = (img as unknown as { src: string }).src;
@@ -74,7 +80,7 @@ test("svg 图：omp 发来的 PNG 换成 studio 按当前主题画的 svg，两�
     await page.getByTestId("composer-input").fill("画两张图");
     await page.keyboard.press("Enter");
 
-    const figures = page.locator('[data-testid="tsp-view"] [data-role="omp.figure.svg"] img');
+    const figures = page.locator(FIGURE_IMG);
     await expect(figures).toHaveCount(2, { timeout: 60_000 });
     await expect.poll(() => figureSvg(page, 0), { timeout: 30_000 }).toContain("第一张");
     const first = (await figureSvg(page, 0)) ?? "";
