@@ -33,3 +33,4 @@ key.txt
 .githooks/*.local.txt
 .idea
 backlog
+.openidea
