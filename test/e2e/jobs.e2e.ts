@@ -1,6 +1,6 @@
 // 后台作业 e2e：omp 19.8 的 omp.jobs.tabs 回放（fixtures/tsp/jobs-19-8.jsonl）和 PATH 上真实 omp 19.8.0
 // （隔离 HOME / PI_CODING_AGENT_DIR + 本地假 OpenAI 兼容服务，不调真实模型/账号）的后台 bash 全流程。
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
@@ -194,8 +194,9 @@ test("后台作业 19.8 回放：tabs 带 icon/badge/状态，运行中 tab 有�
   test.setTimeout(90_000);
   const work = await mkdtemp(path.join(os.tmpdir(), "omp jobs e2e-"));
   const project = path.join(work, "项目 目录");
+  const receivedLog = path.join(work, "omp-received.jsonl");
   await mkdir(project);
-  const launched = await launchApp({ STUDIO_TEST_OMP: testOmp("jobs-19-8", { speed: 1 }) });
+  const launched = await launchApp({ STUDIO_TEST_OMP: testOmp("jobs-19-8", { speed: 1, log: receivedLog }) });
   try {
     const { page } = launched;
     await openProject(page, launched, project);
@@ -241,6 +242,29 @@ test("后台作业 19.8 回放：tabs 带 icon/badge/状态，运行中 tab 有�
     await expect(runningTab).toHaveAttribute("aria-selected", "false");
     await expect(role(page, "omp.jobs.command")).toContainText("sleep 2");
     await expect(role(page, "omp.jobs.output")).toContainText("exit 0");
+
+    // 19.8 的 /jobs 弹窗没有底栏 Close：右上角的 × 把 Esc 写给 omp（和按 Esc 同一件事）。
+    const close = overlay.locator(".tspi-ov-close");
+    await expect(close).toHaveAccessibleName(/Close|关闭/);
+    await expect(close).toBeVisible();
+    const card = overlay.locator(".tspi-ov-card");
+    const cardBox = await card.boundingBox();
+    const closeBox = await close.boundingBox();
+    expect(cardBox).not.toBeNull();
+    expect(closeBox).not.toBeNull();
+    expect(closeBox!.x + closeBox!.width).toBeLessThanOrEqual(cardBox!.x + cardBox!.width - 4);
+    expect(closeBox!.y - cardBox!.y).toBeLessThan(24);
+    await close.click();
+    await expect
+      .poll(async () => {
+        const text = await readFile(receivedLog, "utf8").catch(() => "");
+        return text
+          .split("\n")
+          .filter((line) => line.trim() !== "")
+          .map((line) => JSON.parse(line) as { kind: string; data?: string })
+          .filter((record) => record.kind === "keys" && record.data === "\u001b").length;
+      })
+      .toBe(1);
   } finally {
     await launched.close().catch(() => undefined);
     await rm(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
@@ -300,6 +324,13 @@ test("真实 omp 19.8 后台 bash：dock 行驱动药丸并隐藏原生重复行
     await expect(role(page, "omp.jobs.command")).toContainText(/sleep (30|40)/);
     const firstId = ids[0]!;
     const secondId = ids[1]!;
+
+    // 右上角的 × 和 Esc 一样关掉弹窗；再点药丸重新打开。
+    await overlay.locator(".tspi-ov-close").click();
+    await expect(overlay).toHaveCount(0, { timeout: 15_000 });
+    await pill.click();
+    await expect(overlay).toBeVisible({ timeout: 20_000 });
+    await expect(tabs.locator('[role="tab"]')).toHaveCount(2, { timeout: 15_000 });
 
     // 点第一个运行中 tab 的 ×：close-tab 只取消它，另一个仍运行且还有 ×。
     await tabs.locator(`.tsp-tab-item:has([data-tab="${firstId}"]) .ui-tab-close`).click();

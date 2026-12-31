@@ -3456,6 +3456,16 @@ button.tsp-sh-fold:focus-visible {
   padding: var(--space-3) var(--space-5);
   box-shadow: inset 0 -1px 0 var(--border-subtle);
 }
+/* 19.8 的 /jobs 弹窗没有底栏 Close（见 Overlay.tsx 的 closeButton）：右上角一个 ×，标签条右边让出位置。 */
+.tspi-overlay[data-role="omp.overlay.jobs"] .tspi-ov-close {
+  position: absolute;
+  top: var(--space-2-5);
+  right: var(--space-3);
+  z-index: 1;
+}
+.tspi-overlay[data-role="omp.overlay.jobs"] .tsp-row[data-role="omp.jobs.bar"] {
+  padding-right: calc(var(--space-3) + var(--control-h-sm) + var(--space-2));
+}
 .tsp-icon[data-role="omp.jobs.prefix"] {
   flex: none;
   color: var(--text-3);

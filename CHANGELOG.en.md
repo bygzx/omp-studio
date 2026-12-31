@@ -8,13 +8,22 @@ How to write it:
 - The release script (`npm run release -- <version>`) turns "Unreleased" in both files into `[<version>] - <date>` and refuses to release when either one is empty. The GitHub Release shows this file's section first, then the Chinese one; the in-app changelog follows the UI language.
 - Releases before 0.4.55 are only in `CHANGELOG.md` (Chinese); the English UI shows those in Chinese.
 
+## [Unreleased]
+
+### Fixed
+
+- The background jobs window has a close button (×) in its top-right corner: omp 19.8's jobs sheet has no footer close action, so clicking × closes the window while jobs keep running.
+
 ## [0.14.1] - 2026-12-31
+
+### Fixed
 
 - Support omp 19.9's question card placement: when the model calls `ask`, the card appears above the input box, the bottom input box cannot send messages accidentally while it is open, and the input box and tool-card question restore after answering (omp 19.0–19.8 card placement still works).
 - Running background jobs no longer reset the task status when a single job finishes: cleaning up a finished job's status record leaves the main task in its correct running or completed state.
 - Fix status confirmation for session switches and slash commands on newer omp: inline status-line replies no longer time out; "Extended context" applies to the current session with a "This session" badge on omp 19.8.15+ instead of being overwritten by global config (older omp still writes global config).
 - Match plugin reload behavior on omp 19.8.15+: idle reloads confirm normally, busy reloads show "Plugin reload queued until the current reply finishes" instead of an error, and the reload prompt stays visible until queued reloads run.
 - Add the media switch (`media.enabled`, label "Media") to the settings Tools group: omp 19.9's media tools switch is grouped under tools, and older settings entries are unaffected.
+
 ## [0.14.0] - 2026-12-18
 
 ### Added

@@ -3,6 +3,8 @@
 // overlay 不拿键盘：键盘仍归 omp（输入框把 ↑↓ 在 overlay 打开时发给 omp，见 keys.ts）。
 import { useEffect, useLayoutEffect, useRef } from "react";
 import type { TspOverlayProps } from "../../../../../shared/tsp/tsp.generated.ts";
+import { Close } from "../../../icons.tsx";
+import { useT } from "../../../i18n/use-t.ts";
 import { TspIcon } from "../icons.tsx";
 import { nodeDomProps } from "../node-dom.ts";
 import type { NodeProps } from "../node-props.ts";
@@ -56,6 +58,7 @@ export function Overlay(props: NodeProps) {
   const side = typeof anchor === "object" && anchor !== null && "node" in anchor ? anchor.side : "below";
   const caretVersion = useCaretVersion();
   const parked = useTspParked();
+  const t = useT();
 
   useEffect(() => (caretId === null ? undefined : registerCaretOverlay(ctx.sf, caretId)), [ctx.sf, caretId]);
 
@@ -149,6 +152,8 @@ export function Overlay(props: NodeProps) {
 
   const roleName =
     typeof p.role === "string" && p.role.startsWith("omp.overlay.") ? p.role.slice("omp.overlay.".length) : null;
+  // omp 19.8 的 /jobs 弹窗去掉了标题和底栏 Close，只剩 Esc 能关；补一个右上角 ×，点的动作和 Esc 相同。
+  const closeButton = dismissable && roleName === "jobs" && head === undefined;
 
   return (
     <div
@@ -177,6 +182,21 @@ export function Overlay(props: NodeProps) {
               <TspSpans text={head} />
             </span>
           </div>
+        ) : null}
+        {closeButton ? (
+          <button
+            type="button"
+            className="ui-icon-btn tspi-ov-close"
+            aria-label={t("common.close")}
+            title={t("common.close")}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={(event) => {
+              event.stopPropagation();
+              ctx.keys(ESC);
+            }}
+          >
+            <Close />
+          </button>
         ) : null}
         <div className="tspi-ov-body">
           <TspChildren node={node} ctx={ctx} />
