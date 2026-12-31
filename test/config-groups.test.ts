@@ -78,4 +78,13 @@ describe("omp-studio 设置分组", () => {
     // 不靠前缀误伤：`tools` 开头的规则不能吞掉 `toolsX`。
     expect(groupOf("toolsX")).toBe("other");
   });
+
+  it("media.enabled 与旧版 generate_image/speechgen 都归 tools 组，tts 仍归 voice 组", () => {
+    expect(groupOf("media.enabled")).toBe("tools");
+    expect(groupOf("media.other")).toBe("tools");
+    // 旧版 omp（>= 18.14.1）仍会返回旧键，保留 tools 分组。
+    expect(groupOf("generate_image.enabled")).toBe("tools");
+    expect(groupOf("speechgen.enabled")).toBe("tools");
+    expect(groupOf("tts.localSpeed")).toBe("voice");
+  });
 });

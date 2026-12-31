@@ -1,12 +1,13 @@
 // OSC 7501：omp 的"程序状态"（设置 `terminal.programStatus`，默认开；TERM_PROGRAM=tern 且 stdout 是 TTY 时发），
-// 照 omp 18.12.6 源码 `utils/run-status.ts` 和真实 omp 实测（docs/architecture/tsp-migration.md §7）：
-//   ESC ] 7501 ; state=<s> [: kind=question|permission] : app=omp [: msg=<base64 UTF-8>] ESC \
-// - `working`：一轮开始（agent_start）、被阻塞的工具结束后也回到它；
+// 照 omp 18.12.6 / 19.8.16+ 源码 `utils/run-status.ts` 和真实 omp 实测（docs/architecture/tsp-migration.md §7）：
+//   ESC ] 7501 ; state=<s> [: kind=question|permission] : app=omp [: msg=<base64 UTF-8>] [: id=jobs/…] ESC \
+// - `working`：一轮开始（agent_start）、被阻塞的工具结束后也回到它；omp 19.8.16 起也可带 msg（工具意图 / thinking 标题 / 等待后台作业说明）；
 // - `blocked`：`kind=question`（ask 工具，msg = 问题）或 `kind=permission`（要审批的工具，msg = "Allow tool: bash Command: …"）。
 //   注意：审批通过后工具开始执行，omp 不再发新状态，`blocked` 一直保持到这个工具结束（实测 permission2 探针：批准后 14 秒仍是 blocked）；
 // - `idle`：一轮被中断（Esc）、重试间隙、会话切换；`done`：一轮正常结束；`error`：一轮以错误结束，msg = 错误文字；
 // - `clear`：omp 不再报告（关了 `terminal.programStatus`、退出时）。
-// 没有启用时一条都收不到。msg 只有 blocked 和 error 带，最多 2048 字节再 base64。纯函数。
+// 没有启用时一条都收不到。msg 最多 2048 字节再 base64，studio 只在 `error` 和 `blocked` 消费它；`title`、`progress` 不消费。
+// 带 `id` 字段的是后台作业等子记录（如 `id=jobs/…`），直接忽略，不进入 `RunSignal`。纯函数。
 
 export type RunState = "working" | "blocked" | "idle" | "done" | "error";
 export type BlockedKind = "question" | "permission";
@@ -15,7 +16,7 @@ export interface RunStatus {
   state: RunState;
   /** 只有 blocked 带；omp 以后加了别的值时为 null。 */
   kind: BlockedKind | null;
-  /** blocked 的问题 / 审批标题、error 的错误文字；没带为 null。 */
+  /** error 的错误文字、blocked 的问题 / 审批标题；omp 19.8.16 起根 working 也可带（工具意图 / thinking 标题 / 等待后台作业说明），studio 只在 error 和 blocked 消费；没带为 null。 */
   msg: string | null;
 }
 
@@ -38,6 +39,7 @@ export function parseRunStatus(body: string): RunStatusMessage | null {
     const eq = part.indexOf("=");
     if (eq > 0) fields.set(part.slice(0, eq), part.slice(eq + 1));
   }
+  if (fields.has("id")) return null;
   const state = fields.get("state");
   if (state === "clear") return { state };
   if (state === undefined || !STATES.has(state)) return null;

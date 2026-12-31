@@ -5,7 +5,8 @@
 // 实测原文（omp 18.12.5，fixtures/tsp/status-toggles.jsonl 与 native-ui-plan §2.1/§2.2）：
 //   /skillful            → "Skill listing disabled for this session."（不带参数是切换）
 //   /skillful status     → "Skill listing: on."；rpc-ui："Skill listing: on (session override; default from the skillful setting)."
-//   /extended-context    → "Extended context enabled."；status → "Extended context is off."
+//   /extended-context    → omp <19.8.15："Extended context enabled."；status → "Extended context is off."
+//                           omp >=19.8.15："Extended context enabled for this session."；status → "Extended context is on."
 //   /computer            → "Computer use enabled for this session. Computer use: enabled · prelude: active · configured: …"
 //   /computer status     → "Computer use: disabled · prelude: inactive · configured: display=active, …"
 //   /advisor             → "Advisor enabled."；rpc-ui /advisor status → "Advisor is disabled."
@@ -15,6 +16,7 @@
 //   /slow on|off → "Slow mode on: …" / "Slow mode off: …"（task-speed-modes 沿用的原文）
 //   不支持的模型：/fast → "priority: The current model has no service-tier control for /fast to toggle."（不是状态，返回 null）
 // 没有实测、按对称文字推断的写法（disabled / off 的另一半）在下面的正则里用同一个动词表，omp 改措辞时只会退回"认不出"。
+import { compareVersions } from "../omp-version.ts";
 import type { TOGGLE_NAMES } from "./index.ts";
 
 export type ToggleName = (typeof TOGGLE_NAMES)[number];
@@ -43,18 +45,25 @@ export function emptySessionToggles(): SessionToggles {
 }
 
 /**
- * omp 直接写进全局 config.yml 的开关（实测 omp 18.12.6：`/extended-context on` 写 `extendedContext: true`，
- * `/browser headless` 写 `browser.headless: true`，重开会话、新任务都沿用）。其余（skillful / computer / advisor）只对本会话生效，
- * 重开会话后回到配置默认值。见 docs/architecture/session-toggles.md。
+ * 该开关是否写进全局配置（改完需重读配置快照、不标"本会话"）：
+ * browser 始终写配置；extendedContext 在 omp <19.8.15 写全局配置，>=19.8.15 只改会话 override。
  */
-export const SAVED_TO_CONFIG: ReadonlySet<ToggleName | "browser"> = new Set(["extendedContext", "browser"]);
+export function toggleSavedToConfig(name: ToggleName | "browser", version: string | null | undefined): boolean {
+  if (name === "browser") return true;
+  if (name !== "extendedContext") return false;
+  if (typeof version !== "string") return false;
+  const core = version.trim().split(/[-+]/, 1)[0] ?? "";
+  if (!/^\d+\.\d+\.\d+$/.test(core)) return false;
+  return compareVersions(core, "19.8.15") < 0;
+}
 
 /** 每个开关的状态句式：`word` 捕获开/关词。 */
 const ENABLE_WORDS = "enabled|disabled|on|off";
 const patterns: readonly { name: ToggleName; pattern: RegExp }[] = [
   // "Skill listing disabled for this session." / "Skill listing: on." / "Skill listing: on (session override; …)."
   { name: "skillful", pattern: new RegExp(`^Skill listing:? (${ENABLE_WORDS})\\b`, "i") },
-  // "Extended context enabled." / "Extended context is off."
+  // "Extended context enabled." / "Extended context is off."（<19.8.15）
+  // "Extended context enabled for this session." / "Extended context is on."（>=19.8.15）
   { name: "extendedContext", pattern: new RegExp(`^Extended context (?:is )?(${ENABLE_WORDS})\\b`, "i") },
   // "Computer use enabled for this session. …" / "Computer use: disabled · prelude: …"
   { name: "computer", pattern: new RegExp(`^Computer use:? (${ENABLE_WORDS})\\b`, "i") },

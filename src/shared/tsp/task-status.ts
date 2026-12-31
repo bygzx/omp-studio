@@ -11,8 +11,9 @@
 //     （approval.jsonl 第 33 帧，没有 `del j`）。两种情况 `omp.working` 那一行都仍在（任务其实还没跑完）。
 //   - omp 19.8（实测 19.8.0，fixtures/tsp/approval-19-8.jsonl）的审批根节点是 `omp.approval`（放在 dock 的 `omp.dock.dialog`
 //     里），标题在 `omp.approval.title`；composer 同样留在文档里。它也算审批门。
-//   - omp 19（实测 19.2.1，fixtures/tsp/ask-19.jsonl）的提问是 `main` 的直接子节点 `omp.ask.card`，composer 留在 dock 里：
-//     它在 = 在等用户（ask-gate.ts 的 findAskGate），标题取第一题（`omp.ask.legend` / `omp.ask.label` / 折起来的 `omp.ask.fold.question`）。
+//   - omp 19（实测 19.2.1，fixtures/tsp/ask-19.jsonl）的提问是 `omp.ask.card`（19.0–19.8 在 `main` 的直接子节点，19.9 起在
+//     `dock` 的 `omp.dock.dialog` 下，studio 两处都认），composer 留在 dock 里：它在 = 在等用户（ask-gate.ts 的 findAskGate），
+//     标题取第一题（`omp.ask.legend` / `omp.ask.label` / 折起来的 `omp.ask.fold.question`）。
 //   - `dock` 里有 `omp.working`（运行状态行，含 `omp.working.stop`）或 composer 的停止按钮 `omp.composer.stop` = 在跑：
 //     发出消息的那一帧出现，这一轮结束的那一帧消失。主区里的 spinner 不可靠（子代理、后台任务的卡片停在 running 时
 //     主回合已经结束），`omp.hud.activity`（待办面板）也会在回合结束后继续显示，都不用。
@@ -129,7 +130,7 @@ export function deriveTaskStatus(doc: TspDocument): TspStatusInfo {
       }
     }
     if (ask === null) {
-      // omp 19 的提问卡在 main 里，和 dock 无关；18 的提问 / 审批门在 dock 里（下面）。
+      // omp 19 的提问卡在 main 的直接子节点或 dock 的 omp.dock.dialog 下；18 的提问 / 审批门在 dock 里（下面）。
       const card = findAskCard(surface);
       if (card) ask = { title: askTitle(surface, card), approval: false };
     }

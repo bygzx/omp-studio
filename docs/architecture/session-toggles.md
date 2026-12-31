@@ -7,7 +7,7 @@
 | 命令 | 实测（TSP 状态 toast 原文） | studio 发的命令 |
 |---|---|---|
 | `/skillful` | 不带参数 = **切换**："Skill listing disabled for this session."；`/skillful status` → "Skill listing: on." | `/skillful on\|off` |
-| `/extended-context` | 切换："Extended context enabled."；`status` → "Extended context is off." | `/extended-context on\|off`（omp settings.md、models.md） |
+| `/extended-context` | omp <19.8.15：切换："Extended context enabled."；`status` → "Extended context is off."；omp >=19.8.15：切换："Extended context enabled for this session." / "Extended context disabled for this session."；`status` → "Extended context is on." / "Extended context is off." | `/extended-context on\|off`（omp settings.md、models.md） |
 | `/computer` | 切换："Computer use enabled for this session. Computer use: enabled · prelude: active · …"；`status` → "Computer use: disabled · …" | `/computer on\|off`（computer-use.md） |
 | `/advisor` | 切换："Advisor enabled."；`/advisor status` 在 TSP 里开弹窗，所以只用开关命令自己的 toast | `/advisor on\|off`（advisor-watchdog.md） |
 | `/browser` | "Browser mode: visible"；`/browser status` → usage 文字（不是状态查询） | `/browser visible\|headless` |
@@ -22,14 +22,14 @@
 ## 数据流
 
 ```
-omp（任务进程）──状态 toast──▶ TspRunner.#syncToggles ──parseToggleToast──▶ TaskState.sessionToggles ──▶ SessionTogglesMenu
-                                       ▲（每次文档变化，读 statusNotes + toast 节点）
+omp（任务进程）──状态回执──▶ TspRunner.#syncToggles ──parseToggleToast──▶ TaskState.sessionToggles ──▶ SessionTogglesMenu
+                                       ▲（每次文档变化，读 statusNotes + toast 节点 + `omp.notice.info` 行）
 菜单 / 斜杠命令 ──runTaskCommand(TaskCommand)──▶ 主进程拼 `/命令` 文本 ──▶ TspRunner.runSessionCommand（send 事件）
 ```
 
-- 状态来源只有 omp 的 toast：用户自己敲 `/skillful` 也会同步。两条读取路径都要读：`DocSurface.statusNotes`（只记 toast `add` 的那一帧，见 `tsp-migration.md` 状态行一节）和仍在文档里的 `omp.toast.status` 节点（`freshToasts`；实测 omp 会复用同一个节点 `set` 换文字，`statusNotes` 看不到）。重复读到同一句没有副作用（合并幂等）。
+- 状态来源是 omp 的状态回执：toast 形态（`omp.toast.status`）和 inline 形态（`row role=omp.notice.info`，omp `showStatus` 不带 `kind` 时的默认形态，`/extended-context` 的回执就是这种），用户自己敲命令也会同步。读取三路都走：`DocSurface.statusNotes`（只记 `main` 下 toast 变化的那几帧，见 `tsp-migration.md` 状态行一节）、文档里的 `omp.toast.status` 节点（`freshToasts`），以及 `statusNoticeRowTexts` 读出的 `omp.notice.info` 行文字（同样经 `freshToasts` 只取新增/变化项，`resetSession` 时重置基准）。`parseToggleToast` 对非开关文字一律返回 `null`，重复读到同一句合并幂等。
 - `TaskState.sessionToggles`：`{skillful, extendedContext, computer, advisor, browser, prewalk}`，`null` = 本会话没动过。新进程（任务重启、重开会话）清零。
-- **哪些开关写 omp 配置**（omp 18.12.6 实测）：`/extended-context on` 往 agent 目录 `config.yml` 写 `extendedContext: true`，`/browser headless` 写 `browser.headless: true`；`/skillful`、`/computer`、`/advisor` 不写配置，重开会话后回到配置默认值（对话上下文还在）。所以界面上这两项不标"本会话"、改完重读配置快照（`SAVED_TO_CONFIG`，`shared/omp-output/toggles.ts`），说明写"写进 omp 配置"。`/slow` 的状态顺便在同一处记进 `#slowEnabled`（用户自己敲也同步）；`/fast` 的状态从输入框卡片读（`composer-state`）。
+- **哪些开关写 omp 配置**（`toggleSavedToConfig`，`shared/omp-output/toggles.ts`，按 omp 核心版本判断）：`/browser headless` 始终写 `browser.headless: true`（omp 18.12.6 实测），界面上不标"本会话"、改完重读配置快照。`/extended-context` 在 omp <19.8.15 往 agent 目录 `config.yml` 写 `extendedContext: true`，同样不标"本会话"、改完重读配置快照；omp >=19.8.15 只写会话级 `cfgExtendedContext.override`，不写全局 `extendedContext`，回执带 `for this session`（`"Extended context enabled for this session."`），界面上标"本会话"、会话值与默认不同时显示圆点、切换后不重读全局配置，全局默认仍在设置项 `extendedContext` 修改。`/skillful`、`/computer`、`/advisor` 不写配置，重开会话后回到配置默认值（对话上下文还在）。`/slow` 的状态顺便在同一处记进 `#slowEnabled`（用户自己敲也同步）；`/fast` 的状态从输入框卡片读（`composer-state`）。
 - 初始值 = 配置默认值：渲染进程用设置页同一份快照（`omp config list --json`）的 `skillful`、`extendedContext`、`computer.enabled`、`advisor.enabled`、`browser.headless`、`prewalk.enabled` 补"没动过"的开关（`toggleDefaults` / `toggleView`），和默认不同时画圆点；读不到快照时按关显示、不画圆点。不在主进程再起一个 `omp config list`：快照现成、设置页刷新时跟着更新。
 - `/computer on`（菜单或斜杠）必须先确认（仓库所有者定，2026-10-21）：确认页在菜单里就地换出，取消不发命令。
 - 回话怎么显示（`runToggleCommand`）：菜单和模型选择器里点的，认得出的状态 toast 只更新控件，认不出的原文弹 toast（Prewalk 一行另把回话写在按钮下面）；斜杠命令直接执行的（`/skillful on`、`/browser headless`、`/prewalk`、`/modelpreset switch|clear …`）回话**总是**弹 toast，因为输入框里看不到任何变化，不弹就像没反应。
@@ -37,7 +37,7 @@ omp（任务进程）──状态 toast──▶ TspRunner.#syncToggles ──pa
 
 ## 代码
 
-- `src/shared/omp-output/toggles.ts`：`parseToggleToast`、`applyToggleObservation`、`freshToasts`、`toggleDefaults`、`toggleView`、`listModelPresets`、`modelPresetSelection` / `modelPresetChoice`（当前默认预设状态、无预设 / 缺失预设与下拉动作）、`presetNameUsable`（新名字，save）、`presetRefUsable`（已有名字，switch / delete）。纯函数，`test/session-toggles.test.ts`（全部实录原文 + 状态 toast 回放）和 `test/preset-section.test.ts`（PresetSection 的当前状态、无预设和 clear/switch 映射）。
+- `src/shared/omp-output/toggles.ts`：`parseToggleToast`、`applyToggleObservation`、`freshToasts`、`toggleSavedToConfig`、`toggleDefaults`、`toggleView`、`listModelPresets`、`modelPresetSelection` / `modelPresetChoice`（当前默认预设状态、无预设 / 缺失预设与下拉动作）、`presetNameUsable`（新名字，save）、`presetRefUsable`（已有名字，switch / delete）。纯函数，`test/session-toggles.test.ts`（全部实录原文 + 状态 toast 回放）和 `test/preset-section.test.ts`（PresetSection 的当前状态、无预设和 clear/switch 映射）。
 - **`/modelpreset` 名字（omp 18.12.5 实测）**：命令把参数按空白切开、再用单个空格拼回名字，所以 `switch my preset` 成功，名字里的连续空格找不到；`save` 另外校验 `^[a-zA-Z][\w-]*$`，`delete` 同 `switch` 不校验。所以 switch / delete 接受"单个空格隔开的词"，save 只收规范名字。
 - `src/shared/omp-output/index.ts`：`TaskCommand` 的 `toggle` / `browserMode` / `prewalk` / `modelPreset` 成员和文本映射。
 - `src/main/tasks/tsp-composer-observer.ts`：`#syncToggles`、`#toggles`；`test/task-tsp.test.ts` "会话开关"用 fake-tsp-omp 回放 `fixtures/tsp/status-toggles.jsonl`。

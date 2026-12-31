@@ -10,6 +10,7 @@ export const plugins = {
   "reload.action": "Reload in running tasks",
   "reload.dismiss": "Later",
   "reload.done": { one: "Reloaded plugins in {count} task", other: "Reloaded plugins in {count} tasks" },
+  "reload.queued": { one: "Reload queued in {count} task", other: "Reloads queued in {count} tasks" },
   "reload.busy": {
     one: "{count} task is busy and was not reloaded; click again once it is idle",
     other: "{count} tasks are busy and were not reloaded; click again once they are idle",

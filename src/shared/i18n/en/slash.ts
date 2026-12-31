@@ -32,6 +32,7 @@ export const slash = {
   marketplaceDesc: "Manage plugin marketplaces",
   reloadPluginsDesc: "Reload plugins, skills, commands and MCP servers in this task",
   reloadPluginsDone: "Plugins reloaded",
+  reloadPluginsQueued: "Plugin reload queued until the current reply finishes",
   pluginsArgs: "Arguments to /plugins and /marketplace run in a task; here the command alone opens the plugins page",
   reloadPluginsArgs: "/reload-plugins takes no arguments; remove the text after it and send again",
   dirsDesc: "Show workspace folders",

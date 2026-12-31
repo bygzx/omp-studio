@@ -128,6 +128,14 @@ export function isPluginReloadSuccess(text: string): boolean {
   return text.trimStart().startsWith("Reloaded");
 }
 
+/** omp >=19.8.15 忙时排队回执："Reload queued; it runs once the agent yields."。 */
+function isPluginReloadQueued(text: string): boolean {
+  return text.trimStart().startsWith("Reload queued");
+}
+
+/** done = 已完成重载；queued = omp 忙时把重载排到当前回答结束后执行。 */
+export type PluginReloadOutcome = "done" | "queued";
+
 export interface PluginReloadStatus {
   state: string;
   version?: string | null;
@@ -150,19 +158,24 @@ async function resolvePluginReloadMode(
   return mode;
 }
 
-/** 按版本方式在一个任务里重载插件；只有 omp 确认成功才返回，失败抛错。 */
+/** 按版本方式在一个任务里重载插件；omp 确认成功或已排队才返回，其它回执抛错。 */
 async function runPluginReload<Id extends string>(
   host: Pick<PluginReloadHost<Id>, "runTaskCommand">,
   taskId: Id,
   mode: PluginReloadMode,
-): Promise<void> {
+): Promise<PluginReloadOutcome> {
   const { text } = await host.runTaskCommand(taskId, { kind: "reloadPlugins", mode });
-  if (!isPluginReloadSuccess(text)) throw new Error(text || "omp did not confirm the plugin reload");
+  if (isPluginReloadSuccess(text)) return "done";
+  if (isPluginReloadQueued(text)) return "queued";
+  throw new Error(text || "omp did not confirm the plugin reload");
 }
 
-/** 单个任务里重载插件（19.7 `/reload-plugins`，19.8 起 `/reload keep`）。 */
-export async function reloadPluginsInTask<Id extends string>(host: PluginReloadHost<Id>, taskId: Id): Promise<void> {
-  await runPluginReload(host, taskId, await resolvePluginReloadMode(host));
+/** 单个任务里重载插件（19.7 `/reload-plugins`，19.8 起 `/reload keep`）；完成返回 done，忙时排队返回 queued。 */
+export async function reloadPluginsInTask<Id extends string>(
+  host: PluginReloadHost<Id>,
+  taskId: Id,
+): Promise<PluginReloadOutcome> {
+  return await runPluginReload(host, taskId, await resolvePluginReloadMode(host));
 }
 
 export interface PluginReloadTask<Id extends string> {
@@ -172,18 +185,19 @@ export interface PluginReloadTask<Id extends string> {
 
 /**
  * 在空闲任务里批量重载插件：版本只判断一次，每个空闲任务用同一命令；一个失败不影响其他。
- * 返回成功数、忙任务数和失败列表；失败不会被计入成功。
+ * 返回完成数、排队数、忙任务数和失败列表；失败不会被计入成功。
  */
 export async function reloadPluginsInIdleTasks<Id extends string>(
   host: PluginReloadHost<Id>,
   tasks: readonly PluginReloadTask<Id>[],
-): Promise<{ busy: number; done: number; failures: unknown[] }> {
+): Promise<{ busy: number; done: number; queued: number; failures: unknown[] }> {
   const idle = tasks.filter((task) => task.status === "idle");
   const busy = tasks.filter(
     (task) => task.status === "running" || task.status === "needs_you" || task.status === "starting",
   ).length;
   const failures: unknown[] = [];
   let done = 0;
+  let queued = 0;
   if (idle.length > 0) {
     let mode: PluginReloadMode | null = null;
     try {
@@ -194,15 +208,16 @@ export async function reloadPluginsInIdleTasks<Id extends string>(
     if (mode !== null) {
       for (const task of idle) {
         try {
-          await runPluginReload(host, task.id, mode);
-          done += 1;
+          const outcome = await runPluginReload(host, task.id, mode);
+          if (outcome === "done") done += 1;
+          else queued += 1;
         } catch (error) {
           failures.push(error);
         }
       }
     }
   }
-  return { busy, done, failures };
+  return { busy, done, queued, failures };
 }
 
 export type TaskCommand =

@@ -16,6 +16,7 @@ import {
   presetNameUsable,
   presetRefUsable,
   toggleDefaults,
+  toggleSavedToConfig,
   toggleView,
 } from "../src/shared/omp-output/toggles.ts";
 import { loadTspFixture, tspDocMessages } from "./tsp-fixtures.ts";
@@ -68,6 +69,28 @@ describe("parseToggleToast（omp 18.12.5 实录原文）", () => {
     "",
   ])("不是开关状态的原文返回 null：%s", (text) => {
     expect(parseToggleToast(text)).toBeNull();
+  });
+});
+
+describe("parseToggleToast（omp >=19.8.15 回执）", () => {
+  it.each([
+    ["Extended context enabled for this session.", { name: "extendedContext", on: true }],
+    ["Extended context disabled for this session.", { name: "extendedContext", on: false }],
+    ["Extended context is on.", { name: "extendedContext", on: true }],
+  ] as [string, unknown][])("%s", (text, expected) => {
+    expect(parseToggleToast(text)).toEqual(expected);
+  });
+});
+
+describe("toggleSavedToConfig", () => {
+  it("browser 始终写配置；extendedContext 仅 omp <19.8.15 写配置；其余不写", () => {
+    expect(toggleSavedToConfig("extendedContext", "19.8.14")).toBe(true);
+    expect(toggleSavedToConfig("extendedContext", "19.8.15")).toBe(false);
+    expect(toggleSavedToConfig("extendedContext", "19.9.1")).toBe(false);
+    expect(toggleSavedToConfig("extendedContext", null)).toBe(false);
+    expect(toggleSavedToConfig("extendedContext", "19.8.15-canary")).toBe(false);
+    expect(toggleSavedToConfig("browser", null)).toBe(true);
+    expect(toggleSavedToConfig("skillful", "19.8.14")).toBe(false);
   });
 });
 

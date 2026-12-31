@@ -110,6 +110,7 @@ const rules: readonly (readonly [ConfigGroup, readonly Matcher[]])[] = [
       "launch",
       "speechgen",
       "generate_image",
+      "media",
       "computer",
       "ratchet",
       "archive",

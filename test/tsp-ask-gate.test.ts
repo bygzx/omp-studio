@@ -281,3 +281,141 @@ describe("omp 19.2.1 的提问卡（fixtures/tsp/ask-19.jsonl：单选 / 多选 
     expect(askItemClick("omp.ask.check", true)).toBe("select");
   });
 });
+
+describe("omp 19.9 的提问卡：dock → omp.dock.dialog → omp.ask.card（测试内构造节点树）", () => {
+  /** 最小 19.9 形状：main 空，dock 里有 composer（editor sendable）和 dialog 下的提问卡。 */
+  function dockAskDoc() {
+    const doc = createDocument();
+    applyMessage(doc, { verb: "o", body: { id: "s:1", mode: "inline" } });
+    applyMessage(doc, {
+      verb: "f",
+      body: {
+        sf: "s:1",
+        s: 1,
+        ops: [
+          ["add", "main", "s:1", null, { id: "main", k: "col" }],
+          ["add", "dock", "s:1", null, { id: "dock", k: "col" }],
+          [
+            "add",
+            "dock/composer",
+            "dock",
+            null,
+            {
+              id: "dock/composer",
+              k: "col",
+              p: { role: "omp.editor" },
+              c: [{ id: "dock/composer/input", k: "editor", p: { sendable: true } }],
+            },
+          ],
+          [
+            "add",
+            "dock/dialog",
+            "dock",
+            null,
+            {
+              id: "dock/dialog",
+              k: "col",
+              p: { role: "omp.dock.dialog" },
+              c: [
+                {
+                  id: "dock/dialog/ask",
+                  k: "col",
+                  p: { role: ASK_CARD_ROLE },
+                  c: [
+                    {
+                      id: "dock/dialog/ask/body",
+                      k: "col",
+                      p: { role: "omp.ask.card.body" },
+                      c: [
+                        {
+                          id: "dock/dialog/ask/body/legend",
+                          k: "text",
+                          p: { role: "omp.ask.legend", text: "Pick one" },
+                        },
+                      ],
+                    },
+                    { id: "dock/dialog/ask/actions", k: "row", p: { role: "omp.actions" } },
+                  ],
+                },
+              ],
+            },
+          ],
+        ],
+      },
+    });
+    return doc;
+  }
+
+  function addAskTool(doc: ReturnType<typeof createDocument>, status: "pending" | "running") {
+    applyMessage(doc, {
+      verb: "f",
+      body: {
+        sf: "s:1",
+        s: 2,
+        ops: [
+          [
+            "add",
+            "main/ask-tool",
+            "main",
+            null,
+            { id: "main/ask-tool", k: "tool", p: { name: "ask", title: "Ask", role: ASK_TOOL_ROLE, status } },
+          ],
+        ],
+      },
+    });
+  }
+
+  const surfaceOf = (doc: ReturnType<typeof createDocument>) => doc.surfaces.get("s:1")!;
+
+  it("findAskCard 在 dock 子树里找到提问卡；没有 omp.tool.ask 时 openAskTool 为 null", () => {
+    const doc = dockAskDoc();
+    const card = findAskCard(surfaceOf(doc));
+    expect(card?.id).toBe("dock/dialog/ask");
+    expect(nodeRole(card!)).toBe(ASK_CARD_ROLE);
+    expect(openAskTool(doc)).toBeNull();
+  });
+
+  it("main 里加了 pending 的 omp.tool.ask 后，openAskTool 正确返回它", () => {
+    const doc = dockAskDoc();
+    addAskTool(doc, "pending");
+    expect(openAskTool(doc)).toEqual({ sf: "s:1", id: "main/ask-tool" });
+  });
+
+  it("移除卡片（del 同步清父 c 和 surface.nodes）后，findAskCard 与 openAskTool 都为 null", () => {
+    const doc = dockAskDoc();
+    addAskTool(doc, "running");
+    applyMessage(doc, {
+      verb: "f",
+      body: { sf: "s:1", s: 3, ops: [["del", "dock/dialog/ask"]] },
+    });
+    const sf = surfaceOf(doc);
+    expect(findAskCard(sf)).toBeNull();
+    expect(openAskTool(doc)).toBeNull();
+    expect(sf.nodes.has("dock/dialog/ask")).toBe(false);
+    expect(sf.nodes.get("dock/dialog")?.c).toEqual([]);
+  });
+
+  it("dock 里只有 omp.editor.ask.approval 时不被 findAskCard 误匹配，openAskTool 为 null", () => {
+    const doc = dockAskDoc();
+    addAskTool(doc, "pending");
+    applyMessage(doc, {
+      verb: "f",
+      body: {
+        sf: "s:1",
+        s: 3,
+        ops: [
+          ["del", "dock/dialog/ask"],
+          [
+            "add",
+            "dock/dialog/approval",
+            "dock/dialog",
+            null,
+            { id: "dock/dialog/approval", k: "col", p: { role: "omp.editor.ask.approval" } },
+          ],
+        ],
+      },
+    });
+    expect(findAskCard(surfaceOf(doc))).toBeNull();
+    expect(openAskTool(doc)).toBeNull();
+  });
+});

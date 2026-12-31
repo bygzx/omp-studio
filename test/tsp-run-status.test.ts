@@ -61,6 +61,52 @@ describe("parseRunStatus：真实 omp 的 wire", () => {
   });
 });
 
+describe("带 id 的后台作业子记录（omp 19.8.16+）", () => {
+  it("根 done 之后的子 working / 子 clear 解析为 null，不污染 state / ended", () => {
+    let sig = fold("state=working:app=omp", "state=done:app=omp");
+    for (const body of ["state=working:id=jobs/a:app=omp", "state=clear:id=jobs/a"]) {
+      const message = parseRunStatus(body);
+      expect(message).toBeNull();
+      if (message !== null) sig = applyRunStatus(sig, message);
+    }
+    expect(sig.state).toBe("done");
+    expect(sig.seen).toBe(true);
+    expect(sig.ended).toBe("done");
+  });
+
+  it("根 blocked:kind=question 期间的子记录不重置 state / kind / gateShown", () => {
+    const blocked = fold("state=working:app=omp", `state=blocked:kind=question:app=omp:msg=${b64("Pick a color")}`);
+    let sig = observeGate(blocked, true);
+    expect(sig.gateShown).toBe(true);
+    for (const body of ["state=working:id=jobs/b:app=omp", "state=clear:id=jobs/b"]) {
+      const message = parseRunStatus(body);
+      expect(message).toBeNull();
+      if (message !== null) sig = applyRunStatus(sig, message);
+      expect(sig.state).toBe("blocked");
+      expect(sig.kind).toBe("question");
+      expect(sig.gateShown).toBe(true);
+    }
+  });
+
+  it("clear 按有无 id 区分：无 id 仍重置为 NO_RUN_SIGNAL，带 id 返回 null 不触发重置", () => {
+    const done = fold("state=working:app=omp", "state=done:app=omp");
+    expect(parseRunStatus("state=clear")).toEqual({ state: "clear" });
+    expect(applyRunStatus(done, { state: "clear" })).toBe(NO_RUN_SIGNAL);
+    expect(parseRunStatus("state=clear:id=jobs/a")).toBeNull();
+    expect(parseRunStatus("state=clear:id=")).toBeNull();
+  });
+
+  it("根 working 带 msg 正常解码；能力查询 7501;? 返回 null", () => {
+    const text = "Reading file src/app.ts";
+    expect(parseRunStatus(`state=working:app=omp:msg=${b64(text)}`)).toEqual({
+      state: "working",
+      kind: null,
+      msg: text,
+    });
+    expect(parseRunStatus("?")).toBeNull();
+  });
+});
+
 describe("一轮的结局（turnResult）", () => {
   it("done → 完成；error → 出错并带 omp 的原文；idle（Esc）→ 被中断，不看用户有没有按停止", () => {
     expect(turnResult(fold("state=working", "state=done"), false)).toEqual({ status: "completed" });

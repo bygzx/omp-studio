@@ -27,6 +27,9 @@ export const ompcfg = {
   "bash.enabled.desc": "",
   "generate_image.enabled.label": "图片生成",
   "generate_image.enabled.desc": "让模型能生成和编辑图片；用哪个模型在 模型角色 → Image 里选",
+  "media.enabled.label": "媒体生成",
+  "media.enabled.desc":
+    "允许在 eval 中使用图片、语音与转写、音频、视频、3D 模型和托管媒体任务（可用动作取决于本地模型和 provider 登录）",
   "steeringMode.label": "插话的处理方式",
   "steeringMode.desc": "",
   "followUpMode.label": "稍后消息的处理方式",
@@ -198,6 +201,7 @@ export const ompcfg = {
   "prefix.launch": "启动器",
   "prefix.speechgen": "语音生成",
   "prefix.generate_image": "图片生成",
+  "prefix.media": "媒体",
   "prefix.computer": "电脑操作",
   "prefix.ratchet": "Ratchet",
   "prefix.archive": "归档",

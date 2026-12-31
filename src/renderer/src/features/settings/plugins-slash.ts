@@ -26,8 +26,11 @@ export const pluginsSlashCommands: readonly StudioSlashCommand[] = [
     descKey: "slash.reloadPluginsDesc",
     run: async (taskId, args, t) => {
       if (args !== "") throw new Error(t("slash.reloadPluginsArgs"));
-      await reloadTaskPlugins(taskId);
-      pushToast({ level: "info", message: t("slash.reloadPluginsDone") });
+      const outcome = await reloadTaskPlugins(taskId);
+      pushToast({
+        level: "info",
+        message: outcome === "queued" ? t("slash.reloadPluginsQueued") : t("slash.reloadPluginsDone"),
+      });
     },
   },
 ];

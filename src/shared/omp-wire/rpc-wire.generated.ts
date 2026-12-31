@@ -1,5 +1,5 @@
-// omp-studio：此文件从 omp v19.8.0 原样拷贝（只给相对 import 补了扩展名），不要手改。
-// 来源：https://raw.githubusercontent.com/can1357/oh-my-pi/v19.8.0/packages/coding-agent/src/modes/rpc/wire/rpc-wire.generated.ts
+// omp-studio：此文件从 omp v19.9.1 原样拷贝（只给相对 import 补了扩展名），不要手改。
+// 来源：https://raw.githubusercontent.com/can1357/oh-my-pi/v19.9.1/packages/coding-agent/src/modes/rpc/wire/rpc-wire.generated.ts
 // 更新：npm run omp:update-wire -- <omp 版本>
 // Copyright (c) 2025 Mario Zechner; Copyright (c) 2025-2026 Can Bölük; Copyright (c) 2026 Stencil Labs, Inc.
 // MIT License，全文见 src/shared/oh-my-pi-LICENSE.txt（随安装包分发到 resources/licenses/oh-my-pi-MIT.txt）。
@@ -109,6 +109,8 @@ export interface Usage {
 	aiu?: Record<string, unknown>;
 	/** The model reports AI credits and this call's billing frame never arrived. */
 	aiuMissing?: boolean;
+	/** The provider omitted the cache-read count. Zero is not an observed miss. */
+	cacheReadMissing?: boolean;
 	/** The provider reported no token counts: they and `cost` are unknown, not zero. */
 	tokensMissing?: boolean;
 }
@@ -447,6 +449,14 @@ export interface ContextUsage {
 	percent: number;
 }
 
+/** Automatic compaction positions, in percent (0-100) of the context window. */
+export interface CompactionBoundaries {
+	/** Where automatic compaction runs. */
+	thresholdPercent: number;
+	/** Where omp starts preparing the summary in the background; null when it prepares none. */
+	speculationPercent: number | null;
+}
+
 /** Displayable queue-chip text for pending user-authored messages; accepted verbatim by `remove_queued_message`. Input the agent already took leads its list until the transcript records it. */
 export interface QueuedMessagesState {
 	steering: string[];
@@ -488,6 +498,36 @@ export interface GoalResult {
 	state: GoalModeState | null;
 }
 
+/** A loop bounded by a count of automatic iterations. */
+export interface LoopIterationsLimit {
+	kind: "iterations";
+	initial: number;
+	remaining: number;
+}
+
+/** A loop bounded by time; `deadlineMs` is epoch milliseconds. */
+export interface LoopDurationLimit {
+	kind: "duration";
+	durationMs: number;
+	deadlineMs: number;
+}
+
+/** A loop's budget, discriminated by `kind`: iterations left, or a deadline. */
+export type LoopLimit = LoopIterationsLimit | LoopDurationLimit;
+
+/** `--while`/`--until` gate: `until` continues while the command fails, otherwise while it succeeds. */
+export interface LoopCondition {
+	command: string;
+	until: boolean;
+}
+
+/** Loop mode: `waiting` for its first prompt, `running` its prompt, or `paused` until the next host prompt. */
+export interface LoopState {
+	state: "waiting" | "running" | "paused";
+	limit?: LoopLimit;
+	condition?: LoopCondition;
+}
+
 /** Where `/slow` lives: persisted config shared by every session, or this session's flex tier. */
 export type SlowModeScope = "session" | "global";
 
@@ -512,6 +552,29 @@ export interface UsageLimitWrapUp {
 /** Provider-neutral state of an account past its usage limit, discriminated by `stage`. */
 export type UsageLimitState = UsageLimitLowPriority | UsageLimitWrapUp;
 
+/** `paused`: turned off in the advisor roster (`enabled: false`). The process-wide `/pause` gate is not an advisor status. */
+export type AdvisorStatus = "running" | "paused" | "quota_exhausted" | "error" | "no_model";
+
+/** The model an advisor runs on, by provider and id only; transport fields such as headers are never sent. */
+export interface AdvisorModel {
+	provider: string;
+	id: string;
+}
+
+/** One configured advisor: its name, runtime status, and resolved model. */
+export interface AdvisorInfo {
+	name: string;
+	status: AdvisorStatus;
+	/** The model that reviews the turns. Present exactly when a live runtime is attached, including while `status` is `error` or `quota_exhausted`, where the advisor cannot review; absent when no runtime is attached. */
+	model?: AdvisorModel;
+}
+
+/** Saved model presets (sorted, project-layer presets included) and the active one; `active` is `null` when the session is on none or holds edits of its own. */
+export interface ModelPresetsState {
+	names: string[];
+	active: string | null;
+}
+
 export interface SessionState {
 	sessionId: string;
 	model?: ModelInfo;
@@ -532,6 +595,16 @@ export interface SessionState {
 	autoCompactionEnabled?: boolean;
 	fastModeEnabled?: boolean;
 	fastModeActive?: boolean;
+	/** Plan mode is on; `/plan on` and `/plan off` switch it. */
+	planModeEnabled?: boolean;
+	/** Turning Fast on for the active model changes its requests, otherwise `set_fast_mode` refuses to enable it. An Anthropic-compatible host supports it when its resolved compat marks it first-party (`firstPartyProvider`); a model whose compat forces Fast (`fastMode`) sends it on every request, so it reports no support. Turning Fast off does not depend on it: `fastModeEnabled` can stay true on a model without support. Absent from hosts that predate it, where support is unknown. */
+	fastModeSupported?: boolean;
+	/** Larger context windows are on (`/extended-context`). */
+	extendedContextEnabled?: boolean;
+	/** Computer use is loaded in this session (`/computer`). */
+	computerActive?: boolean;
+	/** `dictation_start` can start: speech-to-text is on (`stt.enabled`) and, in offline mode, a `modelRoles.dictation` model matches the session provider. */
+	dictationAvailable?: boolean;
 	/** `/slow` applies to the active model. */
 	slowModeSupported?: boolean;
 	/** `/slow` is on for the active model; always `false` when `slowModeSupported` is `false`. */
@@ -540,6 +613,10 @@ export interface SessionState {
 	slowModeScope?: SlowModeScope;
 	/** Usage-limit stage of the active model's account; absent outside wrap-up and low priority. */
 	usageLimit?: UsageLimitState;
+	/** The advisor setting is on for this session, even when no advisor model resolved. */
+	advisorEnabled?: boolean;
+	/** Every configured advisor, including ones without a live runtime; empty while `advisorEnabled` is false. */
+	advisors?: AdvisorInfo[];
 	tokensPerSecond?: number | null;
 	messageCount?: number;
 	queuedMessageCount?: number;
@@ -553,8 +630,14 @@ export interface SessionState {
 	systemPrompt?: string[];
 	dumpTools?: ToolDescriptor[];
 	contextUsage?: ContextUsage;
+	/** Saved model presets and the active one; `active` is `null` when none. */
+	modelPresets?: ModelPresetsState;
+	/** Where automatic compaction runs; null when no automatic compaction would run or the window is unknown. */
+	compactionBoundaries?: CompactionBoundaries | null;
 	/** Current goal mode; null when the session has no goal. */
 	goal?: GoalModeState | null;
+	/** Loop mode; null when off. `/loop` switches it. */
+	loop?: LoopState | null;
 }
 
 export interface PublishedShellJob {
@@ -788,6 +871,28 @@ export interface SessionStats {
 	contextUsage?: ContextUsage;
 }
 
+export type ContextCategory = "system-prompt" | "instruction-files" | "skills" | "built-in-tools" | "custom-tools" | "user-messages" | "assistant-messages" | "assistant-thinking" | "tool-calls" | "tool-output";
+
+export interface ContextCategoryUsage {
+	id: ContextCategory;
+	label: string;
+	tokens: number;
+}
+
+/** Context usage by the categories of the `/context` panel. */
+export interface ContextCategoryBreakdown {
+	contextWindow: number;
+	usedTokens: number;
+	/** Tokens kept free above the configured compaction threshold. */
+	autoCompactBufferTokens: number;
+	/** What is left of the window after the used tokens and the buffer. */
+	freeTokens: number;
+	/** Every category in display order, empty ones included. Their estimates are scaled to add up to `usedTokens`. */
+	categories: ContextCategoryUsage[];
+	/** The configured compaction threshold; absent when `compaction.enabled` is off. Automatic compaction also needs a method that works with the active model, or notes-based rollover. */
+	thresholdTokens?: number;
+}
+
 export interface MessagesPage {
 	messages: AgentMessage[];
 	totalMessages: number;
@@ -839,6 +944,8 @@ export interface SubagentSnapshot {
 	sessionFile?: string;
 	/** Raw `AgentProgress` record. */
 	progress?: Record<string, unknown>;
+	/** Latest positions from the subagent's progress frames; absent until its session reports. */
+	compactionBoundaries?: CompactionBoundaries | null;
 	parentToolCallId?: string;
 }
 
@@ -1157,6 +1264,12 @@ export interface TodoAutoClearEvent {
 	type: "todo_auto_clear";
 }
 
+/** The todo list was committed outside the native `todo` tool result path: a `todo` call inside an eval cell or through Cursor todo sync, or `/todo` and `set_todos`. A direct `todo` call reports its list in its tool result. */
+export interface TodoUpdatedEvent {
+	type: "todo_updated";
+	phases: TodoPhase[];
+}
+
 export interface IrcMessageEvent {
 	type: "irc_message";
 	message: CustomMessage;
@@ -1196,7 +1309,7 @@ export interface QueueUpdateEvent {
 }
 
 /** A session event, discriminated by `type`; `set_event_filter` selects which are sent. */
-export type RpcAgentEvent = AgentStartEvent | AgentEndEvent | TurnStartEvent | TurnEndEvent | MessageStartEvent | MessageUpdateEvent | MessageEndEvent | ToolExecutionStartEvent | ToolExecutionUpdateEvent | ToolStreamUpdateEvent | ToolExecutionEndEvent | AutoCompactionStartEvent | AutoCompactionEndEvent | ManualCompactionStartEvent | ManualCompactionEndEvent | AutoRetryStartEvent | AutoRetryEndEvent | CacheWarmingStartEvent | CacheWarmingEndEvent | RetryFallbackAppliedEvent | RetryFallbackSucceededEvent | ModelChangedEvent | ConfigWarningsChangedEvent | AdvisorCostChangedEvent | AdvisorYieldedEvent | AdvisorCatchupStartEvent | AdvisorCatchupEndEvent | TtsrTriggeredEvent | TodoReminderEvent | TodoAutoClearEvent | IrcMessageEvent | NoticeEvent | ThinkingLevelChangedEvent | GoalUpdatedEvent | QueueUpdateEvent;
+export type RpcAgentEvent = AgentStartEvent | AgentEndEvent | TurnStartEvent | TurnEndEvent | MessageStartEvent | MessageUpdateEvent | MessageEndEvent | ToolExecutionStartEvent | ToolExecutionUpdateEvent | ToolStreamUpdateEvent | ToolExecutionEndEvent | AutoCompactionStartEvent | AutoCompactionEndEvent | ManualCompactionStartEvent | ManualCompactionEndEvent | AutoRetryStartEvent | AutoRetryEndEvent | CacheWarmingStartEvent | CacheWarmingEndEvent | RetryFallbackAppliedEvent | RetryFallbackSucceededEvent | ModelChangedEvent | ConfigWarningsChangedEvent | AdvisorCostChangedEvent | AdvisorYieldedEvent | AdvisorCatchupStartEvent | AdvisorCatchupEndEvent | TtsrTriggeredEvent | TodoReminderEvent | TodoAutoClearEvent | TodoUpdatedEvent | IrcMessageEvent | NoticeEvent | ThinkingLevelChangedEvent | GoalUpdatedEvent | QueueUpdateEvent;
 
 /** First frame after startup; transport fields are absent on servers without protocol v2. */
 export interface ReadyEvent {
@@ -1276,6 +1389,8 @@ export interface SubagentProgressPayload {
 	progress: Record<string, unknown>;
 	parentToolCallId?: string;
 	assignment?: string;
+	/** Where the subagent's own session compacts; null when no automatic compaction would run or its window is unknown, absent until its session reports. */
+	compactionBoundaries?: CompactionBoundaries | null;
 	sessionFile?: string;
 	detached?: boolean;
 }
@@ -1348,6 +1463,13 @@ export interface DictationTranscriptEvent {
 	text: string;
 }
 
+/** Microphone RMS in [0, 1] while recording, at most every 100 ms; never sent after recording ends. */
+export interface DictationLevelsEvent {
+	type: "dictation_levels";
+	captureId: string;
+	level: number;
+}
+
 /** Exactly one terminal frame per capture; text is the accumulated result. */
 export interface DictationEndEvent {
 	type: "dictation_end";
@@ -1375,6 +1497,12 @@ export interface BtwRecordEvent {
 export interface CommandOutputEvent {
 	type: "command_output";
 	text: string;
+}
+
+/** Loop mode changed: enabled, prompt set, paused, an iteration counted, or ended (`null`). */
+export interface LoopUpdatedEvent {
+	type: "loop_updated";
+	loop: LoopState | null;
 }
 
 /** A builtin slash command changed the session title. */
@@ -1443,6 +1571,8 @@ export interface SelectUiRequest {
 	toolCallId?: string;
 	/** On a tool approval of a call dispatched from an eval cell or `bash` tool command: the id of that enclosing call. */
 	parentToolCallId?: string;
+	/** Absolute path of the plan a plan approval asks about; hosts can open it for review. Omitted otherwise. */
+	planFilePath?: string;
 	timeout?: number;
 }
 
@@ -1709,7 +1839,7 @@ export interface HostUriSchemeDefinition {
 }
 
 /** Unsolicited outbound frame (everything except responses and host tool/URI requests), discriminated by `type`. */
-export type RpcNotification = ReadyEvent | PromptResultEvent | SessionSettledEvent | ExtensionError | ExtensionUiRequest | AvailableCommandsUpdateEvent | SubagentLifecycleEvent | SubagentProgressEvent | SubagentEvent | LivePhaseEvent | LiveLevelsEvent | LiveTranscriptEvent | LiveEndEvent | DictationStateEvent | DictationTranscriptEvent | DictationEndEvent | BtwDeltaEvent | BtwRecordEvent | CommandOutputEvent | SessionInfoUpdateEvent | ConfigUpdateEvent | RpcFrameErrorEvent | RpcAgentEvent;
+export type RpcNotification = ReadyEvent | PromptResultEvent | SessionSettledEvent | ExtensionError | ExtensionUiRequest | AvailableCommandsUpdateEvent | SubagentLifecycleEvent | SubagentProgressEvent | SubagentEvent | LivePhaseEvent | LiveLevelsEvent | LiveTranscriptEvent | LiveEndEvent | DictationStateEvent | DictationTranscriptEvent | DictationLevelsEvent | DictationEndEvent | BtwDeltaEvent | BtwRecordEvent | CommandOutputEvent | SessionInfoUpdateEvent | ConfigUpdateEvent | LoopUpdatedEvent | RpcFrameErrorEvent | RpcAgentEvent;
 
 /** Any frame the server writes to stdout (after reassembling `rpc_chunk` sequences), discriminated by `type`. */
 export type RpcServerFrame = RpcResponse | RpcHostRequest | RpcNotification;
@@ -2036,6 +2166,7 @@ export interface SetSessionNameParams {
 
 export interface HandoffParams {
 	customInstructions?: string;
+	local?: boolean;
 }
 
 export interface GetMessagesResult {
@@ -2096,7 +2227,7 @@ export interface PredictWordFeedbackParams {
 export interface BtwParams {
 	question: string;
 	recordId?: string;
-	/** Ask for a steering prompt for the main session in an `<inject>` block (the TUI's `btw.inject`); applies to this turn. */
+	/** Ask for a steering prompt for the main session in an `<inject>` block (the TUI's `btw.inject`); applies to this turn. Defaults to the `btw.inject` setting. */
 	inject?: boolean;
 }
 
@@ -2173,6 +2304,7 @@ export interface RpcWireCommands {
 	bash: { params: BashParams; result: BashResult };
 	abort_bash: { params: undefined; result: undefined };
 	get_session_stats: { params: undefined; result: SessionStats };
+	get_context_breakdown: { params: undefined; result: ContextCategoryBreakdown };
 	get_session_lease: { params: GetSessionLeaseParams; result: GetSessionLeaseResult };
 	export_html: { params: ExportHtmlParams; result: ExportHtmlResult };
 	switch_session: { params: SwitchSessionParams; result: CancellationResult };

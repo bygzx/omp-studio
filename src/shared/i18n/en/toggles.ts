@@ -43,7 +43,7 @@ export const toggles = {
   "presets.saveConfirm": "Save",
   "presets.cancel": "Cancel",
   skillfulDesc: "Turn the skill listing on or off (this session)",
-  extendedContextDesc: "Turn the extended context window on or off (saved to omp's config)",
+  extendedContextDesc: "Turn the extended context window on or off",
   computerDesc: "Turn computer use on or off (this session)",
   advisorDesc: "Turn the advisor on or off (this session)",
   browserDesc: "Browser window: visible or background (saved to omp's config)",

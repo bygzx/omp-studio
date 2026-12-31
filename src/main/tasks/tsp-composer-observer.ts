@@ -4,7 +4,12 @@
 import type { ModelKey, ModelOption, TaskId, TaskState, TaskThinkingLevel } from "../../shared/ipc.ts";
 import { liveSurfaces, type TspDocument } from "../../shared/tsp/document.ts";
 import type { StatusNote } from "../../shared/tsp/status-notes.ts";
-import { deriveComposerInfo, isShownModelName, type TspComposerInfo } from "../../shared/tsp/composer-state.ts";
+import {
+  deriveComposerInfo,
+  isShownModelName,
+  statusNoticeRowTexts,
+  type TspComposerInfo,
+} from "../../shared/tsp/composer-state.ts";
 import { deriveContextCompaction } from "../../shared/tsp/context-compaction.ts";
 import {
   applyToggleObservation,
@@ -100,10 +105,12 @@ export class TspComposerObserver {
   #choiceDirty = false;
   /** `/slow` 的状态：omp 没有状态节点，按 toast 记；一开始未知，当关。 */
   #slowEnabled = false;
-  /** 会话开关（/skillful 等）：按 omp 的状态 toast 记（parseToggleToast），用户在输入框里自己敲的命令也同步；null 项 = 本会话没动过。 */
+  /** 会话开关（/skillful、/extended-context 等）：按 omp 的状态 toast 或 inline 状态行记（parseToggleToast），用户在输入框里自己敲的命令也同步；null 项 = 本会话没动过。 */
   #toggles: SessionToggles = emptySessionToggles();
   /** 上一次文档里的状态 toast 文字：只读新出现的那些（freshToasts）。 */
   #toastTexts: string[] = [];
+  /** 上一次文档里的 inline 状态行（`row role=omp.notice.info`）文字：omp `showStatus` 默认回执画成这种留在对话里的行，只读新增/变化的项。 */
+  #noticeRowTexts: string[] = [];
   /** 已读过的状态行（`DocSurface.statusNotes` 里的对象；omp 原地换文字时那一条换成新对象，也算新的；toast 节点下一帧就没了，所以两条路都读）。 */
   #seenNotes = new WeakSet<StatusNote>();
   /** 文档里 HUD 待办节点换算出的阶段（todos.ts）；变了才发布。 */
@@ -162,6 +169,7 @@ export class TspComposerObserver {
   resetSession(): void {
     this.#toggles = emptySessionToggles();
     this.#toastTexts = [];
+    this.#noticeRowTexts = [];
     this.#seenNotes = new WeakSet();
   }
 
@@ -205,15 +213,18 @@ export class TspComposerObserver {
   }
 
   /**
-   * 文档变化时读新出现的状态 toast：认得出的开关状态（parseToggleToast）合进 `#toggles`（包括用户自己在输入框里敲的 `/skillful` 等）；
-   * 变了才发布。`/slow` 的状态也在这里记（omp 没有慢速模式的状态节点）。
+   * 文档变化时读新出现的状态回执（toast、状态行与 inline 的 `omp.notice.info` 行）：认得出的开关状态（parseToggleToast）合进 `#toggles`
+   * （包括用户自己在输入框里敲的 `/skillful`、`/extended-context` 等）；变了才发布。`/slow` 的状态也在这里记。
    */
   #syncToggles(document: TspDocument): void {
     const texts = this.#host.scans(document).toastTexts;
+    const inlineTexts = statusNoticeRowTexts(document);
+    const freshInline = freshToasts(this.#noticeRowTexts, inlineTexts);
+    this.#noticeRowTexts = inlineTexts;
     const notes = [...liveSurfaces(document)].flatMap((surface) => surface.statusNotes);
     const freshNotes = notes.filter((note) => !this.#seenNotes.has(note));
     for (const note of freshNotes) this.#seenNotes.add(note);
-    const fresh = [...freshNotes.map((note) => note.text), ...freshToasts(this.#toastTexts, texts)];
+    const fresh = [...freshNotes.map((note) => note.text), ...freshToasts(this.#toastTexts, texts), ...freshInline];
     this.#toastTexts = texts;
     let next = this.#toggles;
     let changed = false;

@@ -1,6 +1,7 @@
 // omp 的提问对话框在 studio 里怎么响应鼠标：纯函数。两种形状：
 // - omp 19（实测 19.2.1，2026-11-26，`fixtures/tsp/ask-19.jsonl`、`ask-19-other.jsonl`）：`main` 的直接子节点
-//   `col role=omp.ask.card`（ask 工具的 HTML 表单），dock 里的输入框还在。所有题在一张卡里：打开的一题是 `omp.ask.open`
+//   `col role=omp.ask.card`（ask 工具的 HTML 表单）；omp 19.9 起在 `dock` 的 `omp.dock.dialog` 下，studio 两处都认。
+//   dock 里的输入框还在。所有题在一张卡里：打开的一题是 `omp.ask.open`
 //   （`omp.ask.legend` / `omp.ask.label` + `list omp.ask.options` 或文字 `input`），其余折成 `omp.ask.fold`（`actions.click` =
 //   `open:<i>`，里面的 `omp.ask.pill` 按钮 `pick:<i>:<j>` 直接答）。没有 Review 页，底栏是 cancel / note / submit。
 //   单选的 `select` / `activate` 都只是选中、不跳题（Enter 选中并跳到下一题，只有一题时 Enter = 提交）；选中的单选项带
@@ -29,7 +30,7 @@ import type { NodeDeps } from "./node-watch.ts";
 
 /** omp 18 的提问对话框根节点 role（dock 里）；审批门是 `omp.editor.ask.approval`、隐藏后是 `omp.editor.ask.hidden`，不归这里管。 */
 export const ASK_GATE_ROLE = "omp.editor.ask";
-/** omp 19 的提问卡根节点 role（`main` 的直接子节点）。 */
+/** omp 19 的提问卡根节点 role：19.0–19.8 在 `main` 的直接子节点，19.9 起在 `dock` 的 `omp.dock.dialog` 下。 */
 export const ASK_CARD_ROLE = "omp.ask.card";
 
 /** 是不是提问对话框的根节点（18 的 `omp.editor.ask` 或 19 的 `omp.ask.card`）。 */
@@ -37,18 +38,23 @@ export function isAskGateRole(role: unknown): boolean {
   return role === ASK_GATE_ROLE || role === ASK_CARD_ROLE;
 }
 
-/** omp 19 的提问卡：`main` 直接子节点里的 `omp.ask.card`（从后往前找：卡片挂在对话末尾，只看直接子节点，不遍历整段对话）。 */
+/**
+ * omp 19 的提问卡：先在 `main` 直接子节点里从后往前找 `omp.ask.card`（19.0–19.8，卡片挂在对话末尾，不遍历整段对话）；
+ * 找不到时在 `dock` 子树里找（19.9 起在 `dock` 的 `omp.dock.dialog` 下）。没有为 null。
+ */
 export function findAskCard(surface: DocSurface): DocNode | null {
   const main = surface.nodes.get("main");
-  if (main === undefined) return null;
-  for (let index = main.c.length - 1; index >= 0; index -= 1) {
-    const node = surface.nodes.get(main.c[index]!);
-    if (node !== undefined && nodeRole(node) === ASK_CARD_ROLE) return node;
+  if (main !== undefined) {
+    for (let index = main.c.length - 1; index >= 0; index -= 1) {
+      const node = surface.nodes.get(main.c[index]!);
+      if (node !== undefined && nodeRole(node) === ASK_CARD_ROLE) return node;
+    }
   }
-  return null;
+  if (!surface.nodes.has("dock")) return null;
+  return findNode(surface, (node) => nodeRole(node) === ASK_CARD_ROLE, "dock");
 }
 
-/** 开着的提问对话框根节点：dock 里的 `omp.editor.ask`（18）或 findAskCard（19）。没有为 null。 */
+/** 开着的提问对话框根节点：dock 里的 `omp.editor.ask`（18）或 findAskCard（19，main 或 dock 的 `omp.dock.dialog` 下）。没有为 null。 */
 function findAskGate(surface: DocSurface): DocNode | null {
   const gate = surface.nodes.has("dock") ? findNode(surface, (node) => nodeRole(node) === ASK_GATE_ROLE, "dock") : null;
   return gate ?? findAskCard(surface);
@@ -155,9 +161,9 @@ export interface OpenAskTool {
 
 /**
  * 提问对话框开着（findAskGate：18 的 dock 里 role 正好是 `omp.editor.ask`，隐藏后的 `omp.editor.ask.hidden` 不算；19 的
- * `omp.ask.card`）时，它对应的提问工具卡：同一个 surface 里最后一张还没结束（pending / running）的 `omp.tool.ask`。这张卡片头上的
- * 题目和对话框的标题重复，不写（2026-10-29 仓库所有者：删掉重复的）；答完（卡片 done、对话框删掉）或对话框隐藏后照常写。
- * 没有这样的卡片为 null。
+ * `omp.ask.card`，main 或 dock 的 `omp.dock.dialog` 下）时，它对应的提问工具卡：同一个 surface 里最后一张还没结束
+ * （pending / running）的 `omp.tool.ask`。这张卡片头上的题目和对话框的标题重复，不写（2026-10-29 仓库所有者：删掉重复的）；
+ * 答完（卡片 done、对话框删掉）或对话框隐藏后照常写。提问卡没有对应的 `omp.tool.ask`（如 `features.yieldToAsk` 表单）时为 null。
  */
 export function openAskTool(doc: TspDocument): OpenAskTool | null {
   for (const surface of liveSurfaces(doc)) {

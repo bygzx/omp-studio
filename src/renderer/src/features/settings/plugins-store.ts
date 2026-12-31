@@ -3,6 +3,7 @@
 import type { TFunction } from "../../../../shared/i18n/index.ts";
 import type { ProjectId, TaskId, TaskState } from "../../../../shared/ipc.ts";
 import { reloadPluginsInIdleTasks, reloadPluginsInTask } from "../../../../shared/omp-output/index.ts";
+import type { PluginReloadOutcome } from "../../../../shared/omp-output/index.ts";
 import type {
   DiscoverEntry,
   DoctorCheck,
@@ -131,10 +132,10 @@ export function dismissReload(): void {
 
 /**
  * 单个任务里重新加载插件：19.7 的 omp 跑 `/reload-plugins`，19.8 起跑 `/reload keep`。
- * 和插件页批量重载共用 shared/omp-output 的版本判断与成功判据；失败抛错，调用方不得报成功。
+ * 和插件页批量重载共用 shared/omp-output 的版本判断与成功判据；完成返回 done，omp 忙时排队返回 queued，失败抛错。
  */
-export async function reloadTaskPlugins(taskId: TaskId): Promise<void> {
-  await reloadPluginsInTask(window.studio, taskId);
+export async function reloadTaskPlugins(taskId: TaskId): Promise<PluginReloadOutcome> {
+  return await reloadPluginsInTask(window.studio, taskId);
 }
 
 /**
@@ -144,12 +145,15 @@ export async function reloadTaskPlugins(taskId: TaskId): Promise<void> {
 export async function reloadRunningTasks(t: TFunction, tasks: readonly TaskState[]): Promise<void> {
   patch({ reloading: true });
   try {
-    const { busy, done, failures } = await reloadPluginsInIdleTasks(window.studio, tasks);
+    const { busy, done, queued, failures } = await reloadPluginsInIdleTasks(window.studio, tasks);
     if (done > 0) pushToast({ level: "info", message: t("plugins.reload.done", { count: done }) });
-    else if (busy === 0 && failures.length === 0) pushToast({ level: "info", message: t("plugins.reload.none") });
+    if (queued > 0) pushToast({ level: "info", message: t("plugins.reload.queued", { count: queued }) });
+    if (done === 0 && queued === 0 && busy === 0 && failures.length === 0) {
+      pushToast({ level: "info", message: t("plugins.reload.none") });
+    }
     if (busy > 0) pushToast({ level: "warning", message: t("plugins.reload.busy", { count: busy }) });
     if (failures.length > 0) reportError(t, failures[0], (message) => t("plugins.reload.failed", { message }));
-    if (busy === 0 && failures.length === 0) patch({ reloadPending: false });
+    if (busy === 0 && failures.length === 0 && queued === 0) patch({ reloadPending: false });
   } finally {
     patch({ reloading: false });
   }

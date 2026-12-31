@@ -96,8 +96,9 @@ function statusNodes(document: TspDocument): Map<string, DocNode> {
   return nodes;
 }
 
-/** 发送后新出现或被改写的状态回执文字；没有为 null。 */
-function freshStatusNode(document: TspDocument, before: ReadonlyMap<string, DocNode>): string | null {
+/** 发送后新出现或被改写的状态回执文字列表（文档顺序）；没有为 []。 */
+function freshStatusList(document: TspDocument, before: ReadonlyMap<string, DocNode>): string[] {
+  const list: string[] = [];
   for (const surface of liveSurfaces(document)) {
     for (const node of treeNodes(surface)) {
       const role = nodeRole(node) ?? "";
@@ -106,10 +107,15 @@ function freshStatusNode(document: TspDocument, before: ReadonlyMap<string, DocN
       if (before.get(`${surface.id}/${node.id}`) === node) continue;
       const text = statusNodeText(surface, node);
       if (text.trim() === "" || AMBIENT_TOAST.test(text)) continue;
-      return text;
+      list.push(text);
     }
   }
-  return null;
+  return list;
+}
+
+/** 发送后新出现或被改写的状态回执文字；没有为 null。 */
+function freshStatusNode(document: TspDocument, before: ReadonlyMap<string, DocNode>): string | null {
+  return freshStatusList(document, before)[0] ?? null;
 }
 
 export interface TspCommandsHost {
@@ -304,24 +310,25 @@ export class TspCommands {
 
   /**
    * 把 `/命令` 当普通 `send` 交给 omp（实测:单独的 `/fast`、`/slow`、`/fast on` 在空闲和运行中都当命令执行；`/model <id>`
-   * 带参数的当普通消息），等 omp 的状态 toast，返回它的原文。`success` 判定哪条 toast 算成功（返回 true 就返回该 toast）；
-   * 没给时，第一条新出现的 toast 就是结果。给了 `success` 而出现新的、不满足它的 toast 就当失败，原文抛出。
-   * omp 自发的通知（`AMBIENT_TOAST`）不算新 toast。局限见 `freshToast`。
+   * 带参数的当普通消息），等 omp 的状态回执（`toast` 或 inline 的 `row role=omp.notice.info`），返回它的原文。按节点新旧识别，
+   * 因此留在文档里的回执再次收到同一句话也能认出。`success` 判定哪条新回执算成功（返回 true 就返回该条）；
+   * 没给时，第一条新出现的回执就是结果。给了 `success` 而出现新的、不满足它的回执就当失败，原文抛出。
+   * omp 自发的通知（`AMBIENT_TOAST`）不算新回执。
    */
   async #runSlash(text: string, success?: (toast: string) => boolean): Promise<string> {
     await this.#host.start();
     const target = await this.#host.awaitComposer();
     const session = this.#host.liveSession();
-    const before = statusToastTexts(session.document);
+    const before = statusNodes(session.document);
     session.sendEvent({ ev: "send", sf: target.sf, id: target.id, text });
     return this.#host.awaitDocument(
       (document) => {
-        const texts = statusToastTexts(document);
+        const texts = freshStatusList(document, before);
         if (success) {
           const hit = texts.find(success);
           if (hit !== undefined) return hit;
         }
-        const fresh = freshToast(document, before);
+        const fresh = texts[0];
         if (fresh === undefined) return null;
         if (success) throw new Error(fresh);
         return fresh;
@@ -333,8 +340,8 @@ export class TspCommands {
   }
 
   /**
-   * 会话级斜杠命令（`TaskCommand` 拼出的文本，见 shared/omp-output）：串在界面操作队列里执行，返回 omp 的状态 toast 原文。
-   * 只有以 toast 回应的命令用得了；弹窗、main 里加文字的命令（`/jobs`、`/memory`…）等不到 toast，超时报 "omp did not confirm"。
+   * 会话级斜杠命令（`TaskCommand` 拼出的文本，见 shared/omp-output）：串在界面操作队列里执行，返回 omp 的状态回执原文（toast 或 `omp.notice.info`）。
+   * 只有以 toast / 状态行回应的命令用得了；弹窗、main 里加普通文字的命令（`/jobs`、`/memory`…）等不到回执，超时报 "omp did not confirm"。
    */
   runSessionCommand(text: string, success?: (toast: string) => boolean): Promise<string> {
     return this.#host.exclusive(() => this.#runSlash(text, success));

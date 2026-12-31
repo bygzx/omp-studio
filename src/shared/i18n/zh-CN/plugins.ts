@@ -11,6 +11,7 @@ export const plugins = {
   "reload.action": "在运行中的任务里重新加载",
   "reload.dismiss": "稍后",
   "reload.done": { other: "已在 {count} 个任务里重新加载插件" },
+  "reload.queued": { other: "{count} 个任务的重载已排队，将在当前回答结束后执行" },
   "reload.busy": { other: "{count} 个任务正在忙，没有重新加载；它们空闲后再点一次" },
   "reload.none": "没有空闲的任务需要重新加载",
   "reload.failed": "有任务没能重新加载：{message}",

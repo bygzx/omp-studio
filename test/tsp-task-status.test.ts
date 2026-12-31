@@ -121,3 +121,103 @@ describe("hasRunningWork：--resume 之后（omp 18.12.6 录制 resume）", () =
     expect(steps.at(-1)?.runningWork).toBe(false);
   });
 });
+
+describe("deriveTaskStatus：omp 19.9 的 dock 提问卡（测试内构造节点树）", () => {
+  /** 19.9 形状：dock → omp.dock.dialog → omp.ask.card（body 里 legend 带题目）；可选再放一张 omp.approval 审批卡。 */
+  function dockAskDoc(withApproval = false) {
+    const doc = createDocument();
+    applyMessage(doc, { verb: "o", body: { id: "s:1", mode: "inline" } });
+    applyMessage(doc, {
+      verb: "f",
+      body: {
+        sf: "s:1",
+        s: 1,
+        ops: [
+          ["add", "main", "s:1", null, { id: "main", k: "col" }],
+          ["add", "dock", "s:1", null, { id: "dock", k: "col" }],
+          [
+            "add",
+            "dock/dialog",
+            "dock",
+            null,
+            {
+              id: "dock/dialog",
+              k: "col",
+              p: { role: "omp.dock.dialog" },
+              c: [
+                {
+                  id: "dock/dialog/ask",
+                  k: "col",
+                  p: { role: "omp.ask.card" },
+                  c: [
+                    {
+                      id: "dock/dialog/ask/body",
+                      k: "col",
+                      p: { role: "omp.ask.card.body" },
+                      c: [
+                        {
+                          id: "dock/dialog/ask/body/legend",
+                          k: "text",
+                          p: { role: "omp.ask.legend", text: "Pick one" },
+                        },
+                      ],
+                    },
+                    { id: "dock/dialog/ask/actions", k: "row", p: { role: "omp.actions" } },
+                  ],
+                },
+                ...(withApproval
+                  ? [
+                      {
+                        id: "dock/dialog/approval",
+                        k: "col" as const,
+                        p: { role: "omp.approval" },
+                        c: [
+                          {
+                            id: "dock/dialog/approval/title",
+                            k: "text" as const,
+                            p: { role: "omp.approval.title", text: "bash" },
+                          },
+                        ],
+                      },
+                    ]
+                  : []),
+              ],
+            },
+          ],
+        ],
+      },
+    });
+    return doc;
+  }
+
+  it("提问开着：needs_you，ask.approval 为 false，标题是 legend 文字", () => {
+    const status = deriveTaskStatus(dockAskDoc());
+    expect(status.status).toBe("needs_you");
+    expect(status.ask).toEqual({ title: "Pick one", approval: false });
+  });
+
+  it("移除提问卡（del 同步清父 c 和 nodes）：没有其它运行迹象时为 idle，ask 为 null", () => {
+    const doc = dockAskDoc();
+    applyMessage(doc, {
+      verb: "f",
+      body: { sf: "s:1", s: 2, ops: [["del", "dock/dialog/ask"]] },
+    });
+    const status = deriveTaskStatus(doc);
+    expect(status.ask).toBeNull();
+    expect(status.status).toBe("idle");
+    const sf = doc.surfaces.get("s:1")!;
+    expect(sf.nodes.has("dock/dialog/ask")).toBe(false);
+    expect(sf.nodes.get("dock/dialog")?.c).toEqual([]);
+  });
+
+  it("同时有 omp.approval 审批卡：移除提问卡后变成审批门（approval 为 true）", () => {
+    const doc = dockAskDoc(true);
+    applyMessage(doc, {
+      verb: "f",
+      body: { sf: "s:1", s: 2, ops: [["del", "dock/dialog/ask"]] },
+    });
+    const status = deriveTaskStatus(doc);
+    expect(status.status).toBe("needs_you");
+    expect(status.ask).toEqual({ title: "bash", approval: true });
+  });
+});

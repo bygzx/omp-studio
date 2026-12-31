@@ -263,3 +263,23 @@ export function statusToastTexts(doc: TspDocument): string[] {
   }
   return texts;
 }
+
+/**
+ * inline 状态回执（`row role="omp.notice.info"`）的文字，按文档顺序。
+ * omp `showStatus` 未带 `kind` 时 `statusDelivery` 默认返回 `inline`，画成这种留在对话里的行而不是 `toast` 节点
+ * （实测 omp 19.9.1：`/extended-context on`、`/reload keep` 的回执）。行内只拼接子 `text` 节点，不含前面的 icon。
+ */
+export function statusNoticeRowTexts(doc: TspDocument): string[] {
+  const texts: string[] = [];
+  for (const surface of liveSurfaces(doc)) {
+    for (const node of treeNodes(surface)) {
+      if (node.k !== "row" || nodeRole(node) !== "omp.notice.info") continue;
+      let text = "";
+      for (const child of treeNodes(surface, node.id)) {
+        if (child.id !== node.id && child.k === "text") text += plainText(child);
+      }
+      texts.push(text);
+    }
+  }
+  return texts;
+}

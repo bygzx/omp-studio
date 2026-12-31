@@ -11,6 +11,7 @@ import {
 const LEGACY_OK =
   "Reloaded skills, slash commands, task agents, and MCP servers. Extension hooks and tools are unchanged; restart omp to apply their changes.";
 const KEEP_OK = "Reloaded. Changes are held for the warm prompt cache; `/reload` applies them now.";
+const QUEUED = "Reload queued; it runs once the agent yields.";
 
 const ready = (version: string): PluginReloadStatus => ({ state: "ready", version });
 
@@ -28,7 +29,13 @@ describe("插件重载的版本分支与失败处理", () => {
     expect(legacy.runTaskCommand).toHaveBeenCalledWith("task-1", { kind: "reloadPlugins", mode: "legacy" });
 
     const keep = host(ready("19.8.0"), { text: KEEP_OK });
-    await reloadPluginsInTask(keep.host, "task-1");
+    await expect(reloadPluginsInTask(keep.host, "task-1")).resolves.toBe("done");
+    expect(keep.runTaskCommand).toHaveBeenCalledWith("task-1", { kind: "reloadPlugins", mode: "keep" });
+  });
+
+  it("单个任务：忙时排队回执 resolve queued 而不是失败", async () => {
+    const keep = host(ready("19.8.15"), { text: QUEUED });
+    await expect(reloadPluginsInTask(keep.host, "task-1")).resolves.toBe("queued");
     expect(keep.runTaskCommand).toHaveBeenCalledWith("task-1", { kind: "reloadPlugins", mode: "keep" });
   });
 
@@ -59,7 +66,7 @@ describe("插件重载的版本分支与失败处理", () => {
       { id: "b", status: "idle" },
       { id: "c", status: "running" },
     ]);
-    expect(result).toEqual({ busy: 1, done: 2, failures: [] });
+    expect(result).toEqual({ busy: 1, done: 2, queued: 0, failures: [] });
     expect(keep.runTaskCommand).toHaveBeenCalledTimes(2);
     expect(keep.runTaskCommand).toHaveBeenNthCalledWith(1, "a", { kind: "reloadPlugins", mode: "keep" });
     expect(keep.runTaskCommand).toHaveBeenNthCalledWith(2, "b", { kind: "reloadPlugins", mode: "keep" });
@@ -93,6 +100,19 @@ describe("插件重载的版本分支与失败处理", () => {
     ]);
     expect(current.runTaskCommand).not.toHaveBeenCalled();
     expect(result.done).toBe(0);
+    expect(result.queued).toBe(0);
     expect(result.failures).toHaveLength(1);
+  });
+
+  it("批量重载：完成与排队分别计数", async () => {
+    const current = host(ready("19.8.15"));
+    current.runTaskCommand.mockResolvedValueOnce({ text: KEEP_OK }).mockResolvedValueOnce({ text: QUEUED });
+    const result = await reloadPluginsInIdleTasks(current.host, [
+      { id: "a", status: "idle" },
+      { id: "b", status: "idle" },
+    ]);
+    expect(result).toEqual({ busy: 0, done: 1, queued: 1, failures: [] });
+    expect(current.runTaskCommand).toHaveBeenNthCalledWith(1, "a", { kind: "reloadPlugins", mode: "keep" });
+    expect(current.runTaskCommand).toHaveBeenNthCalledWith(2, "b", { kind: "reloadPlugins", mode: "keep" });
   });
 });

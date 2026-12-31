@@ -2,17 +2,18 @@
 // 电脑操作（开启要确认）、顾问模型、浏览器窗口（可见 / 后台）。快速 / 慢速和 Prewalk 在模型选择器里。
 // 状态来自 TaskState.sessionToggles（主进程读 omp 的状态 toast，用户自己在输入框敲的命令也同步）；
 // 本会话没动过的开关显示配置默认值；和默认值不同的行有小圆点。只对本会话生效的开关改过后标"本会话"；
-// 扩展上下文和浏览器窗口 omp 直接写进配置（SAVED_TO_CONFIG），改完重读配置，不标"本会话"。
+// 扩展上下文在 omp <19.8.15 写配置（不标本会话、改完重读配置），>=19.8.15 只改会话 override；浏览器窗口始终写配置。
 import { useEffect, useRef, useState } from "react";
 import type { TaskId, TaskState } from "../../../../shared/ipc.ts";
 import type { TaskCommand } from "../../../../shared/omp-output/index.ts";
 import {
-  SAVED_TO_CONFIG,
+  toggleSavedToConfig,
   toggleView,
   type BrowserMode,
   type ToggleName,
 } from "../../../../shared/omp-output/toggles.ts";
 import { useT } from "../../i18n/use-t.ts";
+import { useOmpStatus } from "../../store/omp-store.ts";
 import { Sliders } from "../../icons.tsx";
 import { reportOmpError } from "../../ui/errors.ts";
 import { Button, Segmented } from "../../ui/controls.tsx";
@@ -33,6 +34,8 @@ export function SessionTogglesMenu({ taskId, task }: { taskId: TaskId; task: Tas
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const defaults = useToggleDefaults();
+  const ompStatus = useOmpStatus();
+  const ompVersion = ompStatus?.state === "ready" ? ompStatus.version : null;
   const menuRef = useRef<HTMLDivElement>(null);
   const toggles = task.sessionToggles;
 
@@ -136,7 +139,7 @@ export function SessionTogglesMenu({ taskId, task }: { taskId: TaskId; task: Tas
                   label={t(`toggles.${name}`)}
                   tip={name === "extendedContext" ? t("toggles.extendedContext.hint") : undefined}
                   checked={view.value ?? false}
-                  session={view.session && !SAVED_TO_CONFIG.has(name)}
+                  session={view.session && !toggleSavedToConfig(name, ompVersion)}
                   differs={view.differs}
                   busy={busy !== null}
                   onChange={(next) => onToggle(name, next)}

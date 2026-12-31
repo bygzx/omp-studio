@@ -27,6 +27,9 @@ export const ompcfg = {
   "bash.enabled.desc": "",
   "generate_image.enabled.label": "Image generation",
   "generate_image.enabled.desc": "Lets the model generate and edit images; pick the model under Model roles → Image",
+  "media.enabled.label": "Media",
+  "media.enabled.desc":
+    "Enable media in eval: images, speech and transcription, audio, video, 3D meshes, and hosted jobs. Available actions depend on local models and provider logins",
   "steeringMode.label": "Steering message delivery",
   "steeringMode.desc": "",
   "followUpMode.label": "Follow-up delivery",
@@ -196,6 +199,7 @@ export const ompcfg = {
   "prefix.launch": "Launcher",
   "prefix.speechgen": "Speech generation",
   "prefix.generate_image": "Image generation",
+  "prefix.media": "Media",
   "prefix.computer": "Computer use",
   "prefix.ratchet": "Ratchet",
   "prefix.archive": "Archive",

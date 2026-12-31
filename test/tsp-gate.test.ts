@@ -290,3 +290,104 @@ describe("hub-steer.jsonl（omp 18.12.5）：Agent Hub 是 layer 里的 picker�
     });
   });
 });
+
+describe("omp 19.9 的 dock 提问卡：findMessageTarget 返回 ask，移除后恢复 ready", () => {
+  /** 19.9 形状：main 空；dock 里有 composer（editor sendable）和 omp.dock.dialog 下的 omp.ask.card；可选再放一张 omp.approval。 */
+  function dockAskDoc(withApproval = false) {
+    const doc = createDocument();
+    applyMessage(doc, { verb: "o", body: { id: "s:1", mode: "inline" } });
+    applyMessage(doc, {
+      verb: "f",
+      body: {
+        sf: "s:1",
+        s: 1,
+        ops: [
+          ["add", "main", "s:1", null, { id: "main", k: "col" }],
+          ["add", "dock", "s:1", null, { id: "dock", k: "col" }],
+          [
+            "add",
+            "dock/composer",
+            "dock",
+            null,
+            {
+              id: "dock/composer",
+              k: "col",
+              p: { role: "omp.editor" },
+              c: [{ id: "dock/composer/input", k: "editor", p: { sendable: true } }],
+            },
+          ],
+          [
+            "add",
+            "dock/dialog",
+            "dock",
+            null,
+            {
+              id: "dock/dialog",
+              k: "col",
+              p: { role: "omp.dock.dialog" },
+              c: [
+                {
+                  id: "dock/dialog/ask",
+                  k: "col",
+                  p: { role: "omp.ask.card" },
+                  c: [
+                    {
+                      id: "dock/dialog/ask/body",
+                      k: "col",
+                      p: { role: "omp.ask.card.body" },
+                      c: [
+                        {
+                          id: "dock/dialog/ask/body/legend",
+                          k: "text",
+                          p: { role: "omp.ask.legend", text: "Pick one" },
+                        },
+                      ],
+                    },
+                    { id: "dock/dialog/ask/actions", k: "row", p: { role: "omp.actions" } },
+                  ],
+                },
+                ...(withApproval
+                  ? [
+                      {
+                        id: "dock/dialog/approval",
+                        k: "col" as const,
+                        p: { role: "omp.approval" },
+                        c: [
+                          {
+                            id: "dock/dialog/approval/title",
+                            k: "text" as const,
+                            p: { role: "omp.approval.title", text: "bash" },
+                          },
+                        ],
+                      },
+                    ]
+                  : []),
+              ],
+            },
+          ],
+        ],
+      },
+    });
+    return doc;
+  }
+
+  it("提问卡在 dock 的 omp.dock.dialog 下：findMessageTarget 返回 { kind: 'ask' }", () => {
+    const doc = dockAskDoc();
+    expect(deriveTaskStatus(doc).ask).toEqual({ title: "Pick one", approval: false });
+    expect(findMessageTarget(doc)).toEqual({ kind: "ask" });
+  });
+
+  it("移除提问卡后恢复 ready；有审批卡时 approval 为 true", () => {
+    const doc = dockAskDoc(true);
+    applyMessage(doc, {
+      verb: "f",
+      body: { sf: "s:1", s: 2, ops: [["del", "dock/dialog/ask"]] },
+    });
+    expect(findMessageTarget(doc)).toEqual({
+      kind: "ready",
+      sf: "s:1",
+      id: "dock/composer/input",
+      approval: true,
+    });
+  });
+});

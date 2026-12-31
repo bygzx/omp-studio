@@ -1,5 +1,5 @@
-// omp-studio：此文件从 omp v19.8.0 原样拷贝（只给相对 import 补了扩展名），不要手改。
-// 来源：https://raw.githubusercontent.com/can1357/oh-my-pi/v19.8.0/packages/wire/src/tsp.ts
+// omp-studio：此文件从 omp v19.9.1 原样拷贝（只给相对 import 补了扩展名），不要手改。
+// 来源：https://raw.githubusercontent.com/can1357/oh-my-pi/v19.9.1/packages/wire/src/tsp.ts
 // 更新：npm run omp:update-wire -- <omp 版本>
 // Copyright (c) 2025 Mario Zechner; Copyright (c) 2025-2026 Can Bölük; Copyright (c) 2026 Stencil Labs, Inc.
 // MIT License，全文见 src/shared/oh-my-pi-LICENSE.txt（随安装包分发到 resources/licenses/oh-my-pi-MIT.txt）。
@@ -132,8 +132,10 @@ export type TspEffect = "shimmer" | "pulse" | "none";
  * One styled run of text. `s` holds space-separated semantic tokens
  * (`muted`, `dim`, `strong`, `em`, `accent`, `success`, `warning`, `error`,
  * `info`, `code`, `mono`, `path`, `key`, `link`, `num`, `ins`, `del`, `mark`,
- * `typo`, `icon`, `hide`) or omp theme token names (`thinkingText`,
- * `toolTitle`, …). `mark` highlights (a match, the selected row); `typo` is a
+ * `strike`, `typo`, `icon`, `hide`) or omp theme token names (`thinkingText`,
+ * `toolTitle`, …). `del` is deleted text in the deletion color; `strike` only
+ * strikes the run through, in whatever color it has (a list price the plan
+ * covers). `mark` highlights (a match, the selected row); `typo` is a
  * misspelled word, which the terminal underlines as its own spell checker does.
  * `icon` marks a run of icon glyphs (Nerd Font / Private Use Area codepoints):
  * the terminal draws it in its icon face and spaces it from neighbouring text
@@ -307,6 +309,10 @@ export interface TspColProps {
 	 * tray's agents itself.
 	 */
 	hub?: boolean;
+	/** On `omp.tray`: accepts grouped `tray.batch.*` actions with a JSON array of card refs. */
+	batch?: boolean;
+	/** On `omp.tray.card`: offers a session-only model switch for this agent. */
+	switchModel?: boolean;
 	/** On `omp.tray.card`: what the card stands for. */
 	item?: TspTrayItem;
 	/** On `omp.tray.card` and `omp.tray.peek`: the item's id (an agent id, a job id, or `done`). */
@@ -471,6 +477,11 @@ export interface TspMarkdownProps {
 	 * of `text` when given, else wherever its literal run occurs in prose. Ranged marks never overlap.
 	 */
 	marks?: readonly TspSpan[];
+	/**
+	 * Link schemes the program handles itself (Tern's `links` feature): Markdown links of them stay links, and
+	 * a click sends `action` `link` with the href as `value` instead of opening it.
+	 */
+	links?: readonly string[];
 }
 /** A comment drawn on a {@link TspDocProps} document, anchored to a quote of its source. */
 export interface TspDocComment {
@@ -1809,6 +1820,8 @@ export type TspEvent =
 	| { ev: "change"; sf: string; id: string; value: TspPicture }
 	/** An edited pasted-text attachment chip (`omp.composer.chip` `kind="paste"`): `value` replaces its text. */
 	| { ev: "change"; sf: string; id: string; value: string }
+	/** The user committed a `slider` value. */
+	| { ev: "change"; sf: string; id: string; value: number }
 	/** The user edited a `doc` (~300 ms after typing pauses, and when editing ends): `text` is its full new source. */
 	| { ev: "change"; sf: string; id: string; text: string }
 	/**

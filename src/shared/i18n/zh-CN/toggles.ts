@@ -39,7 +39,7 @@ export const toggles = {
   "presets.saveConfirm": "保存",
   "presets.cancel": "取消",
   skillfulDesc: "开关 Skill 清单（本会话）",
-  extendedContextDesc: "开关扩展 context 窗口（写进 omp 配置）",
+  extendedContextDesc: "开关扩展 context 窗口",
   computerDesc: "开关电脑操作（本会话）",
   advisorDesc: "开关顾问模型（本会话）",
   browserDesc: "浏览器窗口：可见或后台（写进 omp 配置）",

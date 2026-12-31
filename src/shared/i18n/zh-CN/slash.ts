@@ -31,6 +31,7 @@ export const slash = {
   marketplaceDesc: "管理插件市场",
   reloadPluginsDesc: "在当前任务里重新加载插件、Skill、命令和 MCP 服务器",
   reloadPluginsDone: "已重新加载插件",
+  reloadPluginsQueued: "插件重载已排队，将在当前回答结束后执行",
   pluginsArgs: "/plugins 和 /marketplace 的参数要在任务里才能执行；这里不带参数会打开插件页",
   reloadPluginsArgs: "/reload-plugins 不需要参数；去掉后面的文字再发送",
   dirsDesc: "查看工作区目录",
