@@ -1,5 +1,5 @@
 # Windows 版（x64，主要平台）：在 GitHub 的 Windows 机器上跑 npm run check（lint、格式、类型检查和仓库扫描）、单测、一条真正发 prompt 的 e2e，
-# 打免安装目录（npm run pack 的产物）并启动它做冒烟。只做检查：Windows 安装包和更新源由本机发版脚本（npm run release）打、传。
+# 打免安装目录并启动它做冒烟；推版本 tag 时还打 NSIS 安装包，并把 latest.yml / setup.exe 传到 GitHub Release（scripts/publish-release.ts）。
 # 推到 main（只改文档的推送不跑）、开 PR 或往 PR 推（外部贡献和 dependabot 合并前先过一遍）、推版本 tag 或手动触发时跑；同一分支连推时只留最新一次。
 name: windows
 
@@ -20,7 +20,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: read
+  contents: write
 
 defaults:
   run:
@@ -81,6 +81,17 @@ jobs:
       # 打包版在 Windows 上把用户数据放在 %APPDATA%\omp-studio（不看 HOME）；CI 机器每次都是干净的，不用另外隔开。
       - name: 打包版冒烟
         run: node scripts/smoke-packaged.ts release/win-unpacked/omp-studio.exe
+
+      # tag 发版时额外打 NSIS 安装包（latest.yml 给 Windows 自动更新读；signExecutable: false 不签名）。
+      - name: 打 NSIS 安装包
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: npx electron-builder --win nsis --x64 --publish never
+
+      - name: 传到 GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/publish-release.ts "${GITHUB_REF_NAME#v}" release/latest.yml release/*-setup.exe release/*-setup.exe.blockmap
 
       - uses: actions/upload-artifact@v7
         if: failure()
