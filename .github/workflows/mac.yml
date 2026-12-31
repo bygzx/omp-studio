@@ -22,7 +22,18 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-15
+    name: build (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+            target: darwin-arm64
+          - arch: x64
+            runner: macos-26-intel
+            target: darwin-x64
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
@@ -38,8 +49,8 @@ jobs:
           path: |
             ~/Library/Caches/electron
             ~/Library/Caches/electron-builder
-          key: ${{ runner.os }}-electron-${{ hashFiles('package-lock.json') }}
-          restore-keys: ${{ runner.os }}-electron-
+          key: ${{ runner.os }}-${{ matrix.arch }}-electron-${{ hashFiles('package-lock.json') }}
+          restore-keys: ${{ runner.os }}-${{ matrix.arch }}-electron-
 
       - run: npm ci
 
@@ -58,26 +69,29 @@ jobs:
         run: npx playwright test test/e2e/tsp.e2e.ts -g "完整一轮"
 
       - name: 打包（ad-hoc 签名）
-        run: npx electron-builder --mac --arm64 --publish never
+        run: npx electron-builder --mac --${{ matrix.arch }} --publish never
 
       # 包里该有的东西：app.asar 只有 out/、package.json、node_modules/（scripts/check-package.ts），
-      # node-pty 的 darwin-arm64 预编译件、spawn-helper 带执行位、签名有效。
+      # node-pty 的本平台预编译件、spawn-helper 带执行位、签名有效。
       - name: 检查产物
         run: |
-          app="release/mac-arm64/omp-studio.app"
-          node scripts/check-package.ts "$app/Contents/Resources/app.asar" darwin-arm64
+          app=$(find release -maxdepth 2 -type d -name omp-studio.app | head -1)
+          echo "app=$app"
+          node scripts/check-package.ts "$app/Contents/Resources/app.asar" ${{ matrix.target }}
           prebuilds="$app/Contents/Resources/app.asar.unpacked/node_modules/node-pty/prebuilds"
           ls -l "$prebuilds"
-          test -f "$prebuilds/darwin-arm64/pty.node"
-          test -x "$prebuilds/darwin-arm64/spawn-helper"
-          test ! -e "$prebuilds/win32-x64"
+          test -f "$prebuilds/${{ matrix.target }}/pty.node"
+          test -x "$prebuilds/${{ matrix.target }}/spawn-helper"
+          test "$(ls "$prebuilds" | wc -l | tr -d ' ')" = "1"
           codesign --verify --deep --strict "$app"
           codesign -dv "$app" 2>&1 | grep -E "Signature|Identifier"
           plutil -p "$app/Contents/Info.plist" | grep -E "CFBundleName|CFBundleShortVersionString"
 
       # 打包版才有的问题（如启动时窗口一直透明，见 scripts/smoke-packaged.ts）上面的 e2e 测不到：启动打包好的应用，等窗口淡入。
       - name: 打包版冒烟
-        run: node scripts/smoke-packaged.ts release/mac-arm64/omp-studio.app/Contents/MacOS/omp-studio
+        run: |
+          app=$(find release -maxdepth 2 -type d -name omp-studio.app | head -1)
+          node scripts/smoke-packaged.ts "$app/Contents/MacOS/omp-studio"
 
       - name: 传到 GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
