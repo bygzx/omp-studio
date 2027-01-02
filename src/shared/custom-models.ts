@@ -2,8 +2,13 @@
 // 对应 omp 的 `models.yml` 里的 `providers.<id>`（omp://models.md）。纯逻辑，不引 React、DOM 或 Node。
 import { apiKeyEnvName, isProviderKeyEnv } from "./provider-keys.ts";
 
-/** omp 的聊天传输 `api`（omp://models.md "Allowed provider/model api values" 去掉判定类和 runner 类）。 */
-const knownApis = [
+/**
+ * omp 认的全部 `api` 值：`models-config-schema-bundle.ts` 的 `ApiSchema`（聊天 + 判定）加上模型可用的 runner API
+ * （`RUNNER_API_KINDS` 去掉 `web-search`、`local-inference`）。不含已退役的 `google-gemini-cli`：写进 models.yml
+ * 会让 omp 整批禁用自定义 provider（读入展示可以，保存时必须改成合法值）。
+ */
+export const knownApis = [
+  // 聊天
   "openai-completions",
   "openai-responses",
   "anthropic-messages",
@@ -11,13 +16,34 @@ const knownApis = [
   "openai-codex-responses",
   "azure-openai-responses",
   "bedrock-converse-stream",
-  "google-gemini-cli",
   "google-vertex",
+  // 判定（judge）
+  "openrouter-decisions",
+  "openai-decisions",
+  "google-decisions",
+  "workers-ai-systemone",
+  "liquid-systemone",
+  "nace-systemone",
+  "ollama-systemone",
+  "subq-systemone",
+  "stencil-systemone",
+  "typesafe",
+  // runner（生图 / 语音 / 嵌入 / 重排 / 视频 / 转写）
+  "openai-images",
+  "openrouter-images",
+  "xai-tts",
+  "openai-speech",
+  "xiaomi-tts",
+  "openai-embeddings",
+  "openrouter-rerank",
+  "openrouter-video",
+  "openai-transcriptions",
+  "xai-stt",
 ] as const;
 /**
  * 表单下拉里提供的几种（按常用排）；现有条目是别的 api 时界面会把它原样加进选项里。
- * 不放 `openai-codex-responses`、`google-gemini-cli`（订阅登录专用的传输，用的是 omp 自己的 OAuth 凭据，填 key 用不了）
- * 和 `google-vertex`（要 GCP 项目和区域，不是一个地址 + key 能配好的）。
+ * 只放常用聊天 API：不放 `openai-codex-responses`（订阅登录专用，用 omp 自己的 OAuth 凭据，填 key 用不了）
+ * 和 `google-vertex`（要 GCP 项目和区域，不是一个地址 + key 能配好的）；判定和 runner API 也不在下拉里。
  */
 export const formApis = [
   "openai-completions",

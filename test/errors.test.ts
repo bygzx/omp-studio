@@ -21,6 +21,15 @@ describe("errors", () => {
     expect(describeError(createT("zh-CN"), { kind: "worktree_missing", message: "x" })).toBe(
       "这个任务的工作区已被删除，只能查看记录，不能继续对话。",
     );
+    expect(describeError(createT("zh-CN"), { kind: "session_lease_unknown", message: "x" })).toBe(
+      "会话租约状态未知，请稍后重试。",
+    );
+    expect(describeError(createT("en"), { kind: "session_lease_unknown", message: "x" })).toBe(
+      "The session lease state is unknown. Try again later.",
+    );
+    expect(describeError(createT("zh-CN"), new Error("the session lease state is unknown; try again later"))).toBe(
+      "会话租约状态未知，请稍后重试。",
+    );
   });
 
   it("未知错误只给通用句，原文留给悬停提示", () => {

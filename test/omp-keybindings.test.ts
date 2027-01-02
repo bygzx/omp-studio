@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { readOmpKeybindings } from "../src/main/omp-config/keybindings.ts";
+import { readOmpKeybindings, stripJsonc } from "../src/main/omp-config/keybindings.ts";
 import { shouldForwardChord, type ForwardKeyEvent } from "../src/shared/tsp/forward-keys.ts";
 import {
   chordKeys,
@@ -141,5 +141,49 @@ describe("读 agent 目录里的 keybindings 文件", () => {
   it("解析不了的文件按没有覆盖处理（omp 自己也是用默认键位），不抛错", async () => {
     await writeFile(path.join(agentDir, "keybindings.yml"), "app.retry: [unclosed\n", "utf8");
     expect(await readOmpKeybindings(agentDir)).toEqual(resolveOmpKeybindings(null));
+  });
+
+  it("keybindings.json 按 JSONC 读：//、/* */ 注释和尾逗号，结果与无注释版本一致", async () => {
+    await writeFile(
+      path.join(agentDir, "keybindings.json"),
+      [
+        "{",
+        "  // 行注释",
+        '  "app.retry": ["Alt+9",],',
+        "  /* 块注释",
+        "     跨行 */",
+        '  "app.model.cycleForward": "Ctrl+Alt+M", // 行尾注释',
+        '  "app.history.search": [],',
+        "}",
+      ].join("\n"),
+      "utf8",
+    );
+    const plain = {
+      "app.retry": ["Alt+9"],
+      "app.model.cycleForward": "Ctrl+Alt+M",
+      "app.history.search": [],
+    };
+    expect(await readOmpKeybindings(agentDir)).toEqual(resolveOmpKeybindings(plain));
+    expect(chordsOf(await readOmpKeybindings(agentDir), "app.retry")).toEqual(["alt+9"]);
+    expect(chordsOf(await readOmpKeybindings(agentDir), "app.model.cycleForward")).toEqual(["ctrl+alt+m"]);
+    expect(chordsOf(await readOmpKeybindings(agentDir), "app.history.search")).toBeUndefined();
+  });
+
+  it("keybindings.json 字符串里的注释符和假尾逗号不动", async () => {
+    await writeFile(
+      path.join(agentDir, "keybindings.json"),
+      '{"app.retry": "Alt+9", "note": "http://x,} /* not comment */ // still string", "list": ["a,}",],}',
+      "utf8",
+    );
+    expect(chordsOf(await readOmpKeybindings(agentDir), "app.retry")).toEqual(["alt+9"]);
+    expect(stripJsonc('{"a": "http://x,} /* y */ // z", "b": ["c,}",],}')).toBe(
+      '{"a": "http://x,} /* y */ // z", "b": ["c,}"]}',
+    );
+  });
+
+  it("keybindings.json 非法 JSON 仍报错并按没有覆盖处理", async () => {
+    await writeFile(path.join(agentDir, "keybindings.json"), '{"app.retry": }', "utf8");
+    expect(await readOmpKeybindings(agentDir)).toEqual(resolveOmpKeybindings(null));
+    expect(() => JSON.parse(stripJsonc('{"app.retry": ,}'))).toThrow();
   });
 });

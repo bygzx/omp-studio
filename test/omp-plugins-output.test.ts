@@ -170,9 +170,9 @@ describe("actionMessage", () => {
     expect(actionMessage(sample("upgrade-all.txt"))).toBe("All marketplace plugins are up to date.");
     expect(actionMessage(sample("config-set-bad.txt"))).toBe("Expected number");
     expect(actionMessage(sample("features-enable.txt"))).toBe("Updated features for demo-plugin");
-    // 只有 JSON（enable / disable / uninstall 的 --json）：没有可显示的句子。
-    expect(actionMessage(sample("disable.json"))).toBe("");
-    expect(actionMessage(sample("uninstall.json"))).toBe("");
+    // 只有 JSON（enable / disable / uninstall 的 --json）：从关键字段合成简短提示。
+    expect(actionMessage(sample("disable.json"))).toBe("Disabled demo-plugin");
+    expect(actionMessage(sample("uninstall.json"))).toBe("Uninstalled demo-plugin");
   });
 });
 

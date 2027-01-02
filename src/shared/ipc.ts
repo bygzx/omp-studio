@@ -292,7 +292,9 @@ export interface TaskError {
     /** 任务的会话文件已被删除（在 omp 里删的）；发消息时在这个任务里开新会话。 */
     | "session_missing"
     /** 会话正被别的 omp 进程（终端里的 omp 等）占着，没有起进程；那边退出后发消息或重开会话重试。 */
-    | "session_in_use";
+    | "session_in_use"
+    /** 会话租约状态未知（omp session lease 返回 unknown），没有起进程；稍后重试，不新开分叉会话。 */
+    | "session_lease_unknown";
   message: string;
 }
 
@@ -359,6 +361,12 @@ interface SessionUsage {
   aiu?: SessionAiu;
   /** 没有 token 计数的调用数；>0 时 token 和美元都是下限（omp 的 tokensMissingCalls）。 */
   tokensMissingCalls?: number;
+  /** 未上报缓存读取的调用数；>0 时有缓存读取缺口（omp `Usage.cacheReadMissing`）。 */
+  cacheReadMissingCalls?: number;
+  /** 当前统计窗口所有调用都没上报缓存读取：cacheRead 0 不是实测未命中，不显示精确缓存命中率。 */
+  cacheReadMissing?: boolean;
+  /** 当前统计窗口部分调用没上报缓存读取：精确缓存命中率只是下限，不展示误导性精确百分比。 */
+  cacheReadPartial?: boolean;
   /** 订阅计费的会话才有。 */
   credits?: SessionCredits;
 }
@@ -380,6 +388,12 @@ export interface ModelUsage {
   aiu?: SessionAiu;
   /** 这个模型没有 token 计数的调用数；没有时为省略。 */
   tokensMissingCalls?: number;
+  /** 这个模型没上报缓存读取的调用数（omp `Usage.cacheReadMissing`）；没有时为省略。 */
+  cacheReadMissingCalls?: number;
+  /** 这个模型的调用全部没上报缓存读取：cacheRead 不是实测 0，不能按 0 算命中率。 */
+  cacheReadMissing?: boolean;
+  /** 这个模型部分调用没上报缓存读取：命中率只是下限。 */
+  cacheReadPartial?: boolean;
 }
 
 /**
@@ -394,8 +408,22 @@ export interface SessionModelUsage {
   aiu?: SessionAiu;
   /** 当前窗口内没有 token 计数的调用数；没有时为省略。 */
   tokensMissingCalls?: number;
+  /** 当前窗口内没上报缓存读取的调用数；没有时为省略。 */
+  cacheReadMissingCalls?: number;
+  /** 当前窗口内所有调用都没上报缓存读取：cacheRead 不是实测 0。 */
+  cacheReadMissing?: boolean;
+  /** 当前窗口内部分调用没上报缓存读取：命中率只是下限。 */
+  cacheReadPartial?: boolean;
   /** 压缩过时是当前分支全部（含压缩前）的合计；没有 AIU / 缺失计量时对应字段省略。 */
-  whole: { total: number; cost: number; aiu?: SessionAiu; tokensMissingCalls?: number } | null;
+  whole: {
+    total: number;
+    cost: number;
+    aiu?: SessionAiu;
+    tokensMissingCalls?: number;
+    cacheReadMissingCalls?: number;
+    cacheReadMissing?: boolean;
+    cacheReadPartial?: boolean;
+  } | null;
 }
 
 /**
@@ -764,6 +792,12 @@ export interface TspTurnFooter {
   /** 缓存读取 / 缓存写入 token（会话文件 usage 的 `cacheRead` / `cacheWrite`）；悬停里的缓存命中率用。 */
   cacheRead: number;
   cacheWrite: number;
+  /** 本轮没上报缓存读取的调用数（omp `Usage.cacheReadMissing`）；没有时为省略。 */
+  cacheReadMissingCalls?: number;
+  /** 本轮所有调用都没上报缓存读取：cacheRead 不是实测 0。 */
+  cacheReadMissing?: boolean;
+  /** 本轮部分调用没上报缓存读取：命中率只是下限。 */
+  cacheReadPartial?: boolean;
   /** 美元。 */
   cost: number;
 }
@@ -968,6 +1002,28 @@ export interface QuotaAccount {
   /** omp 标成 Daybreak 账号（`metadata.daybreak`）。 */
   daybreak: boolean;
   resetCredits: QuotaResetCredits | null;
+  /**
+   * 套餐用尽后用来付款的 credits（omp `UsageReport.credits`）；provider 没报时没有这个字段。
+   * 字段类型照 omp `packages/ai/src/usage.ts` 的 `UsageCredits`，逐项防御解析。
+   */
+  credits?: {
+    /** provider 给的余额（十进制字符串转成数字）；没给或不是十进制时 null（未知，不是 0）。 */
+    balance: number | null;
+    /** 余额单位（omp 现在是 "credits"）；provider 没给时 null。 */
+    unit?: string | null;
+    /** 账号有可用的 credits。 */
+    hasCredits?: boolean;
+    /** credits 永远用不完。 */
+    unlimited?: boolean;
+    /** 超额上限到了：credits 不能再付款。 */
+    overageLimitReached?: boolean;
+    /** 工作区消费上限到了：credits 不能再付款。 */
+    spendCapReached?: boolean;
+    /** provider 对套餐内额度的判断（未计入 credits 付款）。 */
+    includedUsageAllowed?: boolean;
+    /** 下一笔普通请求从哪付款（omp `UsageCreditFunding`）；provider 没给判断时 "unknown"。 */
+    funding?: "included" | "credits" | "blocked" | "unknown";
+  };
   /** omp 给这个账号算的 hash（和会话文件 `credential_pin` 同一算法）；没有 accountId / email 时 null。 */
   identityHash: string | null;
 }

@@ -23,7 +23,7 @@ import { archiveWithUndo } from "../sidebar/archive-store.ts";
 import { getTask, setPaletteOpen, setSettingsQuery, showView } from "../../store/index.ts";
 import { thinkingLevelOptions } from "../../../../shared/ui/new-task-default.ts";
 import { pickerRequestFor, resolveEffortCommand, resolveModelCommand, resolveTodoCommand } from "./slash-args.ts";
-import type { StudioSlashCommand } from "./studio-slash.ts";
+import { STUDIO_COMMAND_ALIASES, type StudioSlashCommand } from "./studio-slash.ts";
 import { setUsageDialogOpen } from "./usage-store.ts";
 import { resolveHandoffSlash } from "../../../../shared/tsp/local-handoff.ts";
 import { notifyLocalHandoff, runLocalHandoff } from "./local-handoff.ts";
@@ -85,7 +85,7 @@ export const studioSlashCommands: readonly StudioSlashCommand[] = [
   // 模型、思考强度、用量、上下文：开输入框工具行上对应的 studio 弹层。
   {
     name: "model",
-    aliases: ["switch"],
+    aliases: STUDIO_COMMAND_ALIASES.model,
     descKey: "slash.modelDesc",
     run: async (taskId, args) => {
       const action = resolveModelCommand(args, await window.studio.listTaskModels(taskId));

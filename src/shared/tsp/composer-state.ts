@@ -27,6 +27,16 @@ import {
 } from "./document.ts";
 
 export const COMPOSER_ROLE = "omp.editor";
+/**
+ * 普通可输入的输入框卡片（dock 里 col 的 role）：普通输入框 `omp.editor`、点旁路卡 Follow up 后的追问输入框
+ * `omp.editor.btw` / `omp.editor.btw-ask`（omp 19.9.2 实测）。明确排除提问 / 审批门 `omp.editor.ask` /
+ * `omp.editor.ask.approval` / `omp.editor.ask.hidden`（旧 omp 18 的提问卡与审批卡，不是普通消息目标），
+ * 以及 `omp.editor.bash`（bash 输入模式，不是普通消息目标）。
+ */
+const COMPOSER_EDITOR_ROLES: ReadonlySet<string> = new Set(["omp.editor", "omp.editor.btw", "omp.editor.btw-ask"]);
+export function isComposerEditorRole(role: string | null | undefined): boolean {
+  return typeof role === "string" && COMPOSER_EDITOR_ROLES.has(role);
+}
 const MODEL_ROLE = "omp.composer.model";
 /** 紧凑档位（默认 `statusLine.compactThinkingLevel: true`）：模型条里的 effort 节点本身带 role 和 action。 */
 const EFFORT_ROLE = "omp.composer.model.effort";
@@ -182,11 +192,11 @@ export function parseSubagentCost(text: string): number {
   return Number.isFinite(value) ? value : 0;
 }
 
-/** 文档里的 omp 输入框卡片：dock 里 role `omp.editor` 的节点。composer 被提问/审批替换时没有。 */
+/** 文档里的 omp 输入框卡片：dock 里 role 是普通编辑器态（isComposerEditorRole）的节点。composer 被提问/审批替换时没有。 */
 export function findComposerCard(doc: TspDocument): { surface: DocSurface; card: DocNode } | null {
   for (const surface of liveSurfaces(doc)) {
     if (!surface.nodes.has("dock")) continue;
-    const card = findNode(surface, (node) => nodeRole(node) === COMPOSER_ROLE, "dock");
+    const card = findNode(surface, (node) => isComposerEditorRole(nodeRole(node)), "dock");
     if (card) return { surface, card };
   }
   return null;

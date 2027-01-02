@@ -110,6 +110,38 @@ describe("parseSession（会话文件 → 每轮用量脚注）", () => {
     });
   });
 
+  it("cacheReadMissing：一轮全部缺失标 cacheReadMissing，部分缺失标 cacheReadPartial，老数据不带字段", () => {
+    const allMissing = [
+      user(1),
+      assistant("toolUse", tokens(10, 1, 0, { cacheReadMissing: true }), 2),
+      assistant("stop", tokens(10, 1, 0, { cacheReadMissing: true }), 3),
+    ].join("\n");
+    const [turn] = parseSession(allMissing).turns;
+    expect(turn).toMatchObject({
+      input: 20,
+      output: 2,
+      cacheRead: 0,
+      cacheReadMissingCalls: 2,
+      cacheReadMissing: true,
+    });
+    expect(turn?.cacheReadPartial).toBeUndefined();
+
+    const partial = [
+      user(1),
+      assistant("toolUse", tokens(10, 1, 0, { cacheReadMissing: true }), 2),
+      assistant("stop", tokens(10, 1, 0, { cacheRead: 30 }), 3),
+    ].join("\n");
+    const [part] = parseSession(partial).turns;
+    expect(part).toMatchObject({ cacheRead: 30, cacheReadMissingCalls: 1, cacheReadPartial: true });
+    expect(part?.cacheReadMissing).toBeUndefined();
+
+    const legacy = [user(1), assistant("stop", tokens(10, 1, 0, { cacheRead: 5 }), 2)].join("\n");
+    const [old] = parseSession(legacy).turns;
+    expect("cacheReadMissingCalls" in old!).toBe(false);
+    expect("cacheReadMissing" in old!).toBe(false);
+    expect("cacheReadPartial" in old!).toBe(false);
+  });
+
   it("坏行（含写到一半的最后一行）跳过", () => {
     const text = [header, user(5), assistant("stop", tokens(1, 1, 0), 9, 8), user(20), '{"type":"mess'].join("\n");
     const parsed = parseSession(text);
@@ -304,6 +336,9 @@ describe("脚注文字（和 omp 的 tLo 同格式）", () => {
     };
     expect(withTurnDetails(omp, turn)).toBe(`${omp}\nCache hit rate 92%\nFinished 2026/11/08 09:05:07`);
     expect(withTurnDetails(omp, null)).toBe(omp);
+    // 缓存读取未上报/部分上报时不展示误导性精确命中率。
+    expect(withTurnDetails(omp, { ...turn, cacheReadMissing: true })).toBe(`${omp}\nFinished 2026/11/08 09:05:07`);
+    expect(withTurnDetails(omp, { ...turn, cacheReadPartial: true })).toBe(`${omp}\nFinished 2026/11/08 09:05:07`);
   });
 });
 

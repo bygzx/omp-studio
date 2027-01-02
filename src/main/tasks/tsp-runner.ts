@@ -179,7 +179,7 @@ export interface TspRunnerHost {
    * 会话正被某个 omp 进程占着（`omp session lease`，history/session-lease.ts）：`--resume` 已有会话文件之前问一次，占着就不起进程
    * （session_in_use）；检查本身失败时照常起。没提供时不检查（删除会话的临时进程、多数测试）。
    */
-  sessionInUse?(sessionFile: string): Promise<boolean>;
+  sessionInUse?(sessionFile: string): Promise<boolean | "unknown">;
 }
 
 /** omp 对一个项目的新任务默认值：和草稿页同源（`omp config list` 的 modelRoles.default / defaultThinkingLevel，没设置时用服务进程 get_state 的模型）。 */
@@ -733,8 +733,17 @@ export class TspRunner {
       // 会话正被别的 omp（终端里的 Tern 等）写着：再起一个 `--resume` 的 omp，它第一次写盘就会悄悄分叉出一个新会话文件
       // （omp://session.md「Persistence」），侧栏多出一条同名会话。不起进程，报 session_in_use，等用户在那边退出后重试。
       // 这个任务自己的上一个进程不会被算进去：走到这里时它已经退出（close 等进程退出），omp 的租约随进程退出释放。
-      if (sessionFile !== null && (await this.#sessionHeldElsewhere(sessionFile)))
-        throw new StartError({ kind: "session_in_use", message: "the task's session is held by another omp process" });
+      const leaseBlock = sessionFile !== null ? await this.#sessionHeldElsewhere(sessionFile) : false;
+      if (leaseBlock === "unknown")
+        throw new StartError({
+          kind: "session_lease_unknown",
+          message: "the session lease state is unknown; try again later",
+        });
+      if (leaseBlock === "held")
+        throw new StartError({
+          kind: "session_in_use",
+          message: "the task's session is held by another omp process",
+        });
       const movedTo = this.#record.cwd;
       if (
         movedTo != null &&
@@ -864,12 +873,13 @@ export class TspRunner {
     if (this.#closing || this.#disposed) throw new Error("task was stopped while starting");
   }
 
-  /** 会话被别的 omp 进程占着（host.sessionInUse）。检查本身失败（低于最低版本的 omp 没有 `session lease`：它仍可能装在机器上，界面只禁用发送；超时；输出认不出）时记 WARN、按没占着处理（所有者定，2026-11-12：照常起）。 */
-  async #sessionHeldElsewhere(sessionFile: string): Promise<boolean> {
+  /** 会话被别的 omp 进程占着或租约状态 unknown（host.sessionInUse）。检查本身失败（低于最低版本的 omp 没有 `session lease`、超时；输出认不出）时记 WARN、按没占着处理（所有者定，2026-11-12：照常起）。 */
+  async #sessionHeldElsewhere(sessionFile: string): Promise<"held" | "unknown" | false> {
     const check = this.#host.sessionInUse;
     if (!check) return false;
     try {
-      return await check(sessionFile);
+      const result = await check(sessionFile);
+      return result === "unknown" ? "unknown" : result ? "held" : false;
     } catch (error) {
       log.warn(`task ${this.id} checking the session lease failed; starting anyway`, { message: String(error) });
       return false;

@@ -73,6 +73,8 @@ const MODAL_ROLES: ReadonlySet<string> = new Set([
   "omp.overlay.hook-select",
   "omp.overlay.hook-input",
   "omp.overlay.hook-editor",
+  // omp 19.8 的 showHookConfirm（退出有草稿的 Plan 模式、/goal drop 等确认框）：挂在 dock 的 `omp.dock.dialog` 下。
+  "omp.overlay.hook-confirm",
   "omp.overlay.planReview",
   "omp.overlay.planSave",
 ]);

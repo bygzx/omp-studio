@@ -44,11 +44,11 @@ export function parseMcpList(text: string): McpList {
 }
 
 /**
- * 服务器名里有空格时 `/mcp remove|enable|disable|test` 管不了：它们按空白切词（实测 18.12.5，`remove "b c"` → `Unknown option: c"`），
- * 只有 `add` 认引号。这种服务器在界面里只读。
+ * 可用管理操作直接寻址的服务器名：`:`（插件命名空间名如 `cloudflare:cloudflare-api`）和字母数字 `_.-`，最多 100 字符。
+ * 不含空格：`/mcp test|enable|disable|remove` 按空白切词管不了含空格名字，含空格行在界面保持禁用并提示不可管理。
  */
 export function isManageableMcpName(name: string): boolean {
-  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(name);
+  return name.length <= 100 && /^[A-Za-z0-9_.:-]+$/.test(name);
 }
 
 export interface McpOutcome {
@@ -61,7 +61,7 @@ export interface McpOutcome {
 const SUCCESS = [
   /^Added MCP server ".+" \((?:user|project)\)\.?$/,
   /^Removed server ".+" from (?:user|project) config\.?$/,
-  /^Server ".+" (?:enabled|disabled) \(.+\)\.?$/,
+  /^Server ".+" (?:enabled|disabled)(?: \(.+\))?\.?$/,
   /^MCP runtime reload requested\.?$/,
 ];
 

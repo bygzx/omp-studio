@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { modeCommandDone, type ComposerMode } from "../src/shared/tsp/composer-facts.ts";
 import { applyMessage, createDocument } from "../src/shared/tsp/document.ts";
 import { deriveTaskStatus, hasRunningWork, type TspTaskStatus } from "../src/shared/tsp/task-status.ts";
 import { loadTspFixture, recordedUserEvents, tspDocMessages } from "./tsp-fixtures.ts";
@@ -219,5 +220,106 @@ describe("deriveTaskStatus：omp 19.9 的 dock 提问卡（测试内构造节点
     const status = deriveTaskStatus(doc);
     expect(status.status).toBe("needs_you");
     expect(status.ask).toEqual({ title: "bash", approval: true });
+  });
+});
+
+describe("deriveTaskStatus：omp 19.8 的 hook-confirm 确认框（hook-confirm）", () => {
+  /** dock → dock/dialog（omp.dock.dialog）→ confirm（omp.overlay.hook-confirm），标题在 omp.hook-select.title。 */
+  function hookConfirmDoc() {
+    const doc = createDocument();
+    applyMessage(doc, { verb: "o", body: { id: "s:1", mode: "inline" } });
+    applyMessage(doc, {
+      verb: "f",
+      body: {
+        sf: "s:1",
+        s: 1,
+        ops: [
+          ["add", "main", "s:1", null, { id: "main", k: "col" }],
+          ["add", "dock", "s:1", null, { id: "dock", k: "col" }],
+          [
+            "add",
+            "dock/dialog",
+            "dock",
+            null,
+            {
+              id: "dock/dialog",
+              k: "col",
+              p: { role: "omp.dock.dialog" },
+              c: [
+                {
+                  id: "dock/dialog/confirm",
+                  k: "col",
+                  p: { role: "omp.overlay.hook-confirm" },
+                  c: [
+                    {
+                      id: "dock/dialog/confirm/title",
+                      k: "text",
+                      p: { role: "omp.hook-select.title", text: "Drop goal?" },
+                    },
+                    { id: "dock/dialog/confirm/yes", k: "button", p: { role: "omp.btn", text: "Yes" } },
+                    { id: "dock/dialog/confirm/no", k: "button", p: { role: "omp.btn", text: "No" } },
+                  ],
+                },
+              ],
+            },
+          ],
+        ],
+      },
+    });
+    return doc;
+  }
+
+  it("dock/dialog 下的 hook-confirm 是 modal：needs_you、标题取说明文字，不算提问", () => {
+    const doc = hookConfirmDoc();
+    const status = deriveTaskStatus(doc);
+    expect(status.status).toBe("needs_you");
+    expect(status.modal).toEqual({ title: "Drop goal?" });
+    expect(status.ask).toBeNull();
+    expect(status.working).toBe(false);
+  });
+
+  it("确认框打开时 /plan 的命令不误判完成，关掉后回到未完成", () => {
+    const plan: ComposerMode = { kind: "plan", paused: false };
+    const doc = hookConfirmDoc();
+    const open = deriveTaskStatus(doc).modal !== null;
+    expect(modeCommandDone("plan", plan, plan, open)).toBe(true);
+    // 不是 hook-confirm 的任意弹窗不会让 modal 为真（这里只验证关掉后的基线）。
+    applyMessage(doc, {
+      verb: "f",
+      body: { sf: "s:1", s: 2, ops: [["del", "dock/dialog/confirm"]] },
+    });
+    const closed = deriveTaskStatus(doc);
+    expect(closed.modal).toBeNull();
+    expect(closed.status).toBe("idle");
+    expect(modeCommandDone("plan", plan, plan, closed.modal !== null)).toBe(false);
+  });
+
+  it("studio 自己驱动的 overlay（context report、/jobs、btwHistory）和审批、ask 录制全程不算 modal", () => {
+    for (const name of [
+      "context-report",
+      "context-report-18.13",
+      "scroll-report",
+      "handoff-ok",
+      "handoff-error",
+      "button-ask",
+      "jobs-19-8",
+      "jobs-bash-18126",
+      "jobs-chart",
+      "jobs-kill",
+      "hub-steer",
+      "btw",
+      "btw-19",
+      "btw-error",
+      "btw-stop",
+      "ask",
+      "approval",
+      "approval-19-8",
+    ]) {
+      const { steps } = replay(name);
+      expect(
+        steps.every((step) => step.modal === null),
+        name,
+      ).toBe(true);
+    }
   });
 });

@@ -31,6 +31,8 @@ interface UsageRow {
   aiu: SessionAiu | null;
   /** 这次调用没有 token 计数：token 和美元未知，不是 0。 */
   tokensMissing: boolean;
+  /** provider 没上报缓存读取（omp `Usage.cacheReadMissing`）：cacheRead 0 不是实测未命中。 */
+  cacheReadMissing: boolean;
 }
 
 /** 一条有 id 的记录里算用量要用的部分（不留整条记录）。 */
@@ -102,6 +104,7 @@ function usageOf(entry: SessionFileEntry): UsageRow | null {
     cost: isRecord(usage["cost"]) ? num(usage["cost"]["total"]) : 0,
     aiu: aiuOf(usage),
     tokensMissing: usage["tokensMissing"] === true,
+    cacheReadMissing: usage["cacheReadMissing"] === true,
   };
 }
 
@@ -138,11 +141,17 @@ function sumModels(entries: readonly UsageEntry[]): ModelUsage[] {
       aiu.unknownCalls += usage.aiu.unknownCalls;
     }
     if (usage.tokensMissing) row.tokensMissingCalls = (row.tokensMissingCalls ?? 0) + 1;
+    if (usage.cacheReadMissing) row.cacheReadMissingCalls = (row.cacheReadMissingCalls ?? 0) + 1;
   }
   const rows = [...models.values()];
   for (const row of rows) {
     // 和 omp 的 sessionAiu 一致：只上报 0 且没有缺失调用时不当成有 AIU，避免虚假零值。
     if (row.aiu !== undefined && row.aiu.nano === 0 && row.aiu.unknownCalls === 0) delete row.aiu;
+    // 全部调用都没上报缓存读取时 cacheRead 不是实测 0；部分缺失时命中率只是下限。
+    if (row.cacheReadMissingCalls !== undefined) {
+      if (row.cacheReadMissingCalls >= row.requests) row.cacheReadMissing = true;
+      else row.cacheReadPartial = true;
+    }
   }
   return rows.sort((a, b) => b.total - a.total);
 }
@@ -151,26 +160,34 @@ interface UsageSummaryParts {
   models: ModelUsage[];
   aiu: SessionAiu | null;
   tokensMissingCalls: number;
+  cacheReadMissingCalls: number;
+  requests: number;
 }
 
-/** 一段记录（当前窗口或整个分支）的按模型用量、AIU 和缺失 token 调用数。 */
+/** 一段记录（当前窗口或整个分支）的按模型用量、AIU 和缺失计量调用数。 */
 function summarizeRows(entries: readonly UsageEntry[]): UsageSummaryParts {
   const models = sumModels(entries);
   let nano = 0;
   let unknownCalls = 0;
   let tokensMissingCalls = 0;
+  let cacheReadMissingCalls = 0;
+  let requests = 0;
   for (const { usage } of entries) {
     if (usage === null) continue;
+    requests++;
     if (usage.aiu !== null) {
       nano += usage.aiu.nano;
       unknownCalls += usage.aiu.unknownCalls;
     }
     if (usage.tokensMissing) tokensMissingCalls++;
+    if (usage.cacheReadMissing) cacheReadMissingCalls++;
   }
   return {
     models,
     aiu: nano > 0 || unknownCalls > 0 ? { nano, unknownCalls } : null,
     tokensMissingCalls,
+    cacheReadMissingCalls,
+    requests,
   };
 }
 
@@ -267,6 +284,11 @@ export class SessionUsageAccumulator implements SessionEntryConsumer {
     const result: SessionModelUsage = { models: window.models, compactions, whole: null };
     if (window.aiu !== null) result.aiu = window.aiu;
     if (window.tokensMissingCalls > 0) result.tokensMissingCalls = window.tokensMissingCalls;
+    if (window.cacheReadMissingCalls > 0) {
+      result.cacheReadMissingCalls = window.cacheReadMissingCalls;
+      if (window.cacheReadMissingCalls >= window.requests) result.cacheReadMissing = true;
+      else result.cacheReadPartial = true;
+    }
     if (compactions === 0) return result;
     const all = summarizeRows(branch);
     const whole: NonNullable<SessionModelUsage["whole"]> = {
@@ -275,6 +297,11 @@ export class SessionUsageAccumulator implements SessionEntryConsumer {
     };
     if (all.aiu !== null) whole.aiu = all.aiu;
     if (all.tokensMissingCalls > 0) whole.tokensMissingCalls = all.tokensMissingCalls;
+    if (all.cacheReadMissingCalls > 0) {
+      whole.cacheReadMissingCalls = all.cacheReadMissingCalls;
+      if (all.cacheReadMissingCalls >= all.requests) whole.cacheReadMissing = true;
+      else whole.cacheReadPartial = true;
+    }
     result.whole = whole;
     return result;
   }
@@ -298,6 +325,12 @@ export interface SessionTotals {
   aiu?: SessionAiu;
   /** 当前窗口没有 token 计数的调用数；没有时为省略。 */
   tokensMissingCalls?: number;
+  /** 当前窗口没上报缓存读取的调用数；没有时为省略。 */
+  cacheReadMissingCalls?: number;
+  /** 当前窗口所有调用都没上报缓存读取：cacheRead 不是实测 0。 */
+  cacheReadMissing?: boolean;
+  /** 当前窗口部分调用没上报缓存读取：命中率只是下限。 */
+  cacheReadPartial?: boolean;
 }
 
 export function totalUsage(summary: SessionModelUsage): SessionTotals {
@@ -314,5 +347,8 @@ export function totalUsage(summary: SessionModelUsage): SessionTotals {
   const totals: SessionTotals = { tokens, requests, wholeTokens: summary.whole?.total ?? tokens.total };
   if (summary.aiu !== undefined) totals.aiu = summary.aiu;
   if (summary.tokensMissingCalls !== undefined) totals.tokensMissingCalls = summary.tokensMissingCalls;
+  if (summary.cacheReadMissingCalls !== undefined) totals.cacheReadMissingCalls = summary.cacheReadMissingCalls;
+  if (summary.cacheReadMissing !== undefined) totals.cacheReadMissing = summary.cacheReadMissing;
+  if (summary.cacheReadPartial !== undefined) totals.cacheReadPartial = summary.cacheReadPartial;
   return totals;
 }

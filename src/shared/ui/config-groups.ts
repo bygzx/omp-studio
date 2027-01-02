@@ -33,32 +33,33 @@ const terminalOnly: readonly Matcher[] = [
   "paste",
   "startup",
   "update",
-  "marketplace.autoUpdate",
-  "title.icons",
   "task.showResolvedModelBadge",
   "goal.statusInFooter",
   "git.enabled",
-  "autoResume",
   "setupVersion",
 ];
 
 const rules: readonly (readonly [ConfigGroup, readonly Matcher[]])[] = [
-  ["integrations", ["mcp", "browser", "exa", "searxng", "secrets", "images.urls", "extensionHandlers"]],
+  ["integrations", ["mcp", "browser", "exa", "searxng", "secrets", "images.urls", "extensionHandlers", "marketplace"]],
   ["voice", ["stt", "tts", "speech", "live"]],
   [
     "models",
     [
       "modelRoleStorage",
       "modelRoles",
+      "modelPreset",
       "modelPresets",
       "modelTags",
       "modelProviderOrder",
       "cycleOrder",
       "enabledModels",
+      // 仅旧版 omp 存在（19.9.2 已无命中）；保留给旧配置。
       "enabledProviders",
       "disabledProviders",
       "defaultThinkingLevel",
       "thinkingBudgets",
+      "thinkingProgressUpdates",
+      "thinkingTitles",
       "omitThinking",
       "proseOnlyThinking",
       "hideThinkingBlock",
@@ -76,10 +77,13 @@ const rules: readonly (readonly [ConfigGroup, readonly Matcher[]])[] = [
       "textVerbosity",
       "tier",
       "model",
+      "models",
       "retry",
       "providers",
+      // 仅旧版 omp（< 19.9.0）存在；保留兼容。
       "provider",
       "prewalk",
+      "judgment",
       "advisor",
       "features",
       "images",
@@ -108,9 +112,11 @@ const rules: readonly (readonly [ConfigGroup, readonly Matcher[]])[] = [
       "find",
       "debug",
       "launch",
+      // 仅 omp < 19.9.0 存在（旧版生图/语音生成键；19.9 起并入 media.enabled）。
       "speechgen",
       "generate_image",
       "media",
+      "extensionRenderers",
       "computer",
       "ratchet",
       "archive",
@@ -118,6 +124,7 @@ const rules: readonly (readonly [ConfigGroup, readonly Matcher[]])[] = [
       "fetch",
       "vault",
       "github",
+      "gitlab",
       "web_search",
       "security",
       "async",
@@ -125,6 +132,13 @@ const rules: readonly (readonly [ConfigGroup, readonly Matcher[]])[] = [
       "eval",
       "python",
       "ida",
+      "ghidra",
+      "binja",
+      "disassembler",
+      "toolInterceptor",
+      "act",
+      "commit",
+      "wait",
       "inlineToolDescriptors",
     ],
   ],
@@ -161,12 +175,14 @@ const rules: readonly (readonly [ConfigGroup, readonly Matcher[]])[] = [
       "commands",
       "extensions",
       "disabledExtensions",
+      "enabledExtensions",
     ],
   ],
   [
     "behavior",
     [
       "steeringMode",
+      "steeringTarget",
       "followUpMode",
       "interruptMode",
       "loop",
@@ -176,6 +192,7 @@ const rules: readonly (readonly [ConfigGroup, readonly Matcher[]])[] = [
       "completion",
       "error",
       "recap",
+      "pty",
     ],
   ],
 ];
@@ -184,12 +201,25 @@ const rules: readonly (readonly [ConfigGroup, readonly Matcher[]])[] = [
 const measuredEffective: ReadonlySet<Matcher> = new Set(["tui.reactions"]);
 
 /**
- * studio 自己消费的 omp 显示设置：前缀在终端专用名单里，但 studio 的界面（恢复会话补的每轮用量行）会读它，
- * 必须显示出来让用户能改。omp 19.8 的 display.usage.enabled / display.usage.items 控制每轮用量行；归到"对话行为"。
+ * 前缀在终端专用名单里，但 studio 会消费、或在 TSP 任务里同样生效的设置：必须显示出来让用户能改，归到“对话行为”。
+ * - display.usage.enabled / display.usage.items：studio 恢复会话时补的每轮用量行会读它（omp 19.8）。
+ * - input.continueShortcuts / input.bareExitOnEmptySession / input.bareSlashCommands / input.confirmInterrupt：
+ *   输入拦截（首条 q 退出、./c 继续、裸命令、Esc 确认）在 TSP 任务里同样生效。
+ * - composer.predictions / composer.predictionAlternatives / composer.predictionTimeoutMs：
+ *   每轮完成后额外发预测请求；默认开启会多出计费请求（omp 19.9.2 实测）。
+ * - autoResume：开启后新任务可能自动恢复当前目录最近会话。
  */
 const studioConsumed: ReadonlyMap<Matcher, ConfigGroup> = new Map([
   ["display.usage.enabled", "behavior"],
   ["display.usage.items", "behavior"],
+  ["input.continueShortcuts", "behavior"],
+  ["input.bareExitOnEmptySession", "behavior"],
+  ["input.bareSlashCommands", "behavior"],
+  ["input.confirmInterrupt", "behavior"],
+  ["composer.predictions", "behavior"],
+  ["composer.predictionAlternatives", "behavior"],
+  ["composer.predictionTimeoutMs", "behavior"],
+  ["autoResume", "behavior"],
 ]);
 
 function matches(key: string, matcher: Matcher): boolean {

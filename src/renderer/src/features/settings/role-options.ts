@@ -6,9 +6,23 @@ import { roleKinds } from "../composer/model-groups.ts";
 
 const selectorOf = (key: ModelKey) => `${key.provider}/${key.modelId}`;
 
-/** 一个对话模型（`provider/model-id`）支持的思考档位（含 auto）；不是对话模型、不支持思考或不在目录里是空。 */
+/**
+ * 角色主模型和备用链的思考强度下拉：和 `thinkingLevelOptions` 同源，但多列 `off`（角色值和备用链后缀可以写 `:off`）。
+ * 新任务默认档位（`defaultThinkingLevel`）不接受 off，仍用 `thinkingLevelOptions`。
+ */
+function roleThinkingLevelOptions(
+  model: ModelOption | null,
+  live: readonly TaskThinkingLevel[] | null,
+): TaskThinkingLevel[] {
+  const levels = thinkingLevelOptions(model, live);
+  if (!levels.includes("auto") || levels.includes("off")) return levels;
+  const at = levels.indexOf("auto");
+  return [...levels.slice(0, at + 1), "off", ...levels.slice(at + 1)];
+}
+
+/** 一个对话模型（`provider/model-id`）支持的思考档位（含 auto、off）；不是对话模型、不支持思考或不在目录里是空。 */
 export function levelsOfSelector(selector: string | null, sources: ModelSources): TaskThinkingLevel[] {
-  return thinkingLevelOptions(sources.chat?.find((model) => selectorOf(model.key) === selector) ?? null, null);
+  return roleThinkingLevelOptions(sources.chat?.find((model) => selectorOf(model.key) === selector) ?? null, null);
 }
 
 export interface Candidate {

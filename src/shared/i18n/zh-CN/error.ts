@@ -12,6 +12,7 @@ export const error = {
   sessionMissing: "这个任务的会话文件已被删除，发送消息会开始新会话。",
   sessionInUse: "这个会话正在别的 omp 里开着，先在那里退出再删除。",
   sessionHeld: "这个会话正在别的 omp 里打开，先在那里退出再发送。",
+  sessionLeaseUnknown: "会话租约状态未知，请稍后重试。",
   modelUnavailable: "这个会话用的模型现在不可用。",
   localHandoffUnsupported: "本地交接需要 omp 19.5.0 或更新版本。",
   localHandoffNoTask: "没有可交接的任务。",

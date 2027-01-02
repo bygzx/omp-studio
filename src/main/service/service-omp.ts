@@ -20,8 +20,13 @@ export async function serviceCwd(): Promise<string> {
 
 /** 内置目录里有的模型（omp 18.12.6 实测：没凭据也能起来；目录里没有的模型照样退出）。只占位，不会用它发请求。 */
 const PLACEHOLDER_MODEL = "anthropic/claude-sonnet-4-5";
-/** omp 因为没有任何可用模型而退出时写的 stderr（omp 18.12.6 `main.ts`）。 */
-const NO_MODEL_EXIT = /No default model selected|No models available/;
+/** omp 因为没有任何可用模型而退出时写的 stderr（omp 18.12.6 / 19.9.2 `main.ts`：`No default model selected`、`No model available matching enabledModels (...)`）。 */
+const NO_MODEL_EXIT = /No (?:default )?models? (?:available|selected)/i;
+
+/** 服务进程因“没有任何可用模型”退出时是否该换占位模型再起（导出便于单测）。 */
+export function isNoModelExitOutput(stderrTail: string): boolean {
+  return NO_MODEL_EXIT.test(stderrTail);
+}
 
 let placeholderModel = false;
 
@@ -37,7 +42,7 @@ export const serviceOmp = new IdleOmp({
     return buildOmpLaunch({ cwd, noSession: true });
   },
   relaunch: async (cwd, exit) => {
-    if (!NO_MODEL_EXIT.test(exit.stderrTail)) return null;
+    if (!isNoModelExitOutput(exit.stderrTail)) return null;
     placeholderModel = true;
     return await buildOmpLaunch({ cwd, noSession: true, model: PLACEHOLDER_MODEL });
   },

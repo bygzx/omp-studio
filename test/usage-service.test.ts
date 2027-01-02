@@ -139,6 +139,60 @@ describe("订阅额度", () => {
     expect(account?.limits[0]?.resetsAt).toBe(5000);
   });
 
+  it("credits：有 credits 时解析余额/单位/布尔项/funding；没有或不是对象时没有 credits 字段", () => {
+    const quota = parseQuota({
+      reports: [
+        {
+          provider: "openai-codex",
+          credits: {
+            balance: "12.3456",
+            unit: "credits",
+            hasCredits: true,
+            unlimited: false,
+            overageLimitReached: false,
+            spendCapReached: true,
+            includedUsageAllowed: true,
+            funding: "blocked",
+          },
+        },
+        {
+          provider: "anthropic",
+          credits: { balance: null, unit: "credits", hasCredits: false, funding: "included" },
+        },
+        { provider: "google", credits: "garbage" },
+        { provider: "kimi", credits: null },
+        { provider: "legacy" },
+      ],
+    });
+    expect(quota.accounts[0]?.credits).toEqual({
+      balance: 12.3456,
+      unit: "credits",
+      hasCredits: true,
+      unlimited: false,
+      overageLimitReached: false,
+      spendCapReached: true,
+      includedUsageAllowed: true,
+      funding: "blocked",
+    });
+    expect(quota.accounts[1]?.credits).toEqual({
+      balance: null,
+      unit: "credits",
+      hasCredits: false,
+      funding: "included",
+    });
+    // 非对象/旧 JSON 没有 credits 字段：不出现 credits 键，行为不变。
+    expect("credits" in quota.accounts[2]!).toBe(false);
+    expect("credits" in quota.accounts[3]!).toBe(false);
+    expect("credits" in quota.accounts[4]!).toBe(false);
+  });
+
+  it("credits 余额不是十进制时 null；funding 不认识时归 unknown，非布尔项不保留", () => {
+    const quota = parseQuota({
+      reports: [{ provider: "x", credits: { balance: "not-a-number", funding: "weird", hasCredits: "yes" } }],
+    });
+    expect(quota.accounts[0]?.credits).toEqual({ balance: null, unit: null, funding: "unknown" });
+  });
+
   it("没有登录账号时是空列表", () => {
     expect(parseQuota({ generatedAt: 1, reports: [], accountsWithoutUsage: [] }).accounts).toEqual([]);
   });

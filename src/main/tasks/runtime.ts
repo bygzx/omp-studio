@@ -31,7 +31,7 @@ import { createWorktree, removeWorktree, verifyTaskWorktree } from "../git/workt
 import { SetupConsent } from "../git/setup-consent.ts";
 import { TaskPool, type WorktreeOps } from "./task-pool.ts";
 import { pathKey, TaskRegistry } from "./task-registry.ts";
-import { sessionLeaseHeld } from "../history/session-lease.ts";
+import { sessionLeaseState } from "../history/session-lease.ts";
 import { runOmpCommand } from "../usage/usage-service.ts";
 import { serviceCwd } from "../service/service-omp.ts";
 import { petOnTaskNotice, petOnTaskRemoved, petOnTaskState } from "../pet/pet-service.ts";
@@ -131,7 +131,11 @@ function createPool(): Promise<TaskPool> {
     // 删除会话前、`--resume` 已有会话文件前问 omp 这个会话是不是正被别的 omp 进程写着（session-lease.ts）。
     sessionInUse: async (sessionFile) => {
       const executable = await getOmpExecutable();
-      return sessionLeaseHeld(runOmpCommand(executable.path, await serviceCwd(), LEASE_TIMEOUT_MS), sessionFile);
+      const state = await sessionLeaseState(
+        runOmpCommand(executable.path, await serviceCwd(), LEASE_TIMEOUT_MS),
+        sessionFile,
+      );
+      return state === "free" ? false : state === "held" ? true : "unknown";
     },
     tsp: {
       buildLaunch: async (record, project, options) => {

@@ -9,7 +9,7 @@ import {
   BTW_NOTE_ROLES,
   findBtwNotes,
   findBtwView,
-  isBtwHiddenNode,
+  isBtwNode,
   type BtwNote,
   type BtwView,
 } from "../../shared/tsp/btw.ts";
@@ -68,7 +68,7 @@ export class TspDocScans {
     }
   }
 
-  /** 变了的节点在不在 overlay（旁路提问弹窗）或旁路提问便签（omp 19，main 里）里。 */
+  /** 变了的节点在不在 overlay 或旁路提问节点（旧弹窗、旧便签、19.9 的 aside 卡）里。 */
   #insideBtw(changed: ApplyResult["changed"]): boolean {
     for (const [sf, ids] of changed) {
       const nodes = this.document.surfaces.get(sf)?.nodes;
@@ -79,7 +79,7 @@ export class TspDocScans {
           node !== undefined;
           node = node.parent === null ? undefined : nodes.get(node.parent)
         )
-          if (node.k === "overlay" || isBtwHiddenNode(node)) return true;
+          if (node.k === "overlay" || isBtwNode(node)) return true;
       }
     }
     return false;

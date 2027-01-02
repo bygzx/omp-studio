@@ -6,7 +6,7 @@
 // 设置页填的 API key 存在 omp 的凭据库里，是一条 `type: "api_key"` 的账号：只有 key 账号时"退出"写成"清除 key"。
 // 登录 / 填 key / 选账号都交给 ProviderFlowDialog；这里只直接做"只有一个账号时退出"这个不需要输入的动作。
 import { useState, type ReactNode } from "react";
-import type { LoginKind } from "../../../../shared/provider-login.ts";
+import { providerCardDisplayName, type LoginKind } from "../../../../shared/provider-login.ts";
 import type { LoginProvider, LogoutAccount, LogoutResult } from "../../../../shared/omp-wire/rpc-wire.generated.ts";
 import { acceptsApiKey, type ProviderKeyEnv } from "../../../../shared/provider-keys.ts";
 import { accountSummary } from "../../../../shared/ui/provider-list.ts";
@@ -52,7 +52,7 @@ export function ProviderRow({
   const hasKey = accounts.some((account) => account.type === "api_key");
   const hasOauth = accounts.some((account) => account.type === "oauth");
   const accountText = accountSummary(accounts.map((account) => account.label));
-  const name = (card && provider.name.replace(/\s*[(（][^)）]*[)）]/g, "").trim()) || provider.name;
+  const name = card ? providerCardDisplayName(provider.id, provider.name) : provider.name;
   const withEnv = (source: string) => (keyEnv === undefined ? source : `${source} · ${keyEnv.name}`);
 
   let badge: { tone: "success" | "neutral"; text: string } | null;

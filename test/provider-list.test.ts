@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { formApis, isKnownApi, knownApis } from "../src/shared/custom-models.ts";
 import { acceptsApiKey } from "../src/shared/provider-keys.ts";
 import { loginKind } from "../src/shared/provider-login.ts";
 import { accountSummary, matchesProvider, splitProviders } from "../src/shared/ui/provider-list.ts";
@@ -94,5 +95,58 @@ describe("卡片上的账号名", () => {
   it("多个账号：取第一个能读的，+N 数的是其余全部账号", () => {
     expect(accountSummary(["OAuth credential #1", "b@example.com", "c@example.com"])).toBe("b@example.com +2");
     expect(accountSummary(["a@example.com", "API key #2"])).toBe("a@example.com +1");
+  });
+});
+
+describe("自定义 provider 的 api 集合", () => {
+  it("knownApis 对齐 omp ApiSchema + runner API，不含已退役的 google-gemini-cli", () => {
+    expect([...knownApis].sort()).toEqual(
+      [
+        "anthropic-messages",
+        "azure-openai-responses",
+        "bedrock-converse-stream",
+        "google-decisions",
+        "google-generative-ai",
+        "google-vertex",
+        "liquid-systemone",
+        "nace-systemone",
+        "ollama-systemone",
+        "openai-codex-responses",
+        "openai-completions",
+        "openai-decisions",
+        "openai-embeddings",
+        "openai-images",
+        "openai-responses",
+        "openai-speech",
+        "openai-transcriptions",
+        "openrouter-decisions",
+        "openrouter-images",
+        "openrouter-rerank",
+        "openrouter-video",
+        "stencil-systemone",
+        "subq-systemone",
+        "typesafe",
+        "workers-ai-systemone",
+        "xai-stt",
+        "xai-tts",
+        "xiaomi-tts",
+      ].sort(),
+    );
+    expect(isKnownApi("typesafe")).toBe(true);
+    expect(isKnownApi("openrouter-images")).toBe(true);
+    expect(isKnownApi("google-gemini-cli")).toBe(false);
+    expect(isKnownApi("web-search")).toBe(false);
+  });
+
+  it("formApis 仍是 6 个常用聊天 API（下拉不膨胀）", () => {
+    expect([...formApis]).toEqual([
+      "openai-completions",
+      "openai-responses",
+      "anthropic-messages",
+      "google-generative-ai",
+      "azure-openai-responses",
+      "bedrock-converse-stream",
+    ]);
+    for (const api of formApis) expect(isKnownApi(api), api).toBe(true);
   });
 });

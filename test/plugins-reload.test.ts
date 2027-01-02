@@ -23,12 +23,12 @@ function host(status: PluginReloadStatus, runResult: { text: string } = { text: 
 }
 
 describe("插件重载的版本分支与失败处理", () => {
-  it("单个任务：19.7 用 /reload-plugins，19.8 用 /reload keep", async () => {
+  it("单个任务：19.7.0 用 /reload-plugins，19.7.1 起用 /reload keep", async () => {
     const legacy = host(ready("19.7.0"), { text: LEGACY_OK });
     await reloadPluginsInTask(legacy.host, "task-1");
     expect(legacy.runTaskCommand).toHaveBeenCalledWith("task-1", { kind: "reloadPlugins", mode: "legacy" });
 
-    const keep = host(ready("19.8.0"), { text: KEEP_OK });
+    const keep = host(ready("19.7.1"), { text: KEEP_OK });
     await expect(reloadPluginsInTask(keep.host, "task-1")).resolves.toBe("done");
     expect(keep.runTaskCommand).toHaveBeenCalledWith("task-1", { kind: "reloadPlugins", mode: "keep" });
   });
@@ -60,7 +60,7 @@ describe("插件重载的版本分支与失败处理", () => {
   });
 
   it("批量重载：按同一版本判断，逐个空闲任务用对应命令", async () => {
-    const keep = host(ready("19.8.0"), { text: "Reloaded; the model already has the current context." });
+    const keep = host(ready("19.7.1"), { text: "Reloaded; the model already has the current context." });
     const result = await reloadPluginsInIdleTasks(keep.host, [
       { id: "a", status: "idle" },
       { id: "b", status: "idle" },

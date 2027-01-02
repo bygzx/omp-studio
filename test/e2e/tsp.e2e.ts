@@ -3733,280 +3733,41 @@ test("作业磁贴入场(TSP,减少动效):不错开、不位移", async () => {
   }
 });
 
-// 旁路提问面板(omp 18.12.5 录制 btw):omp 在 TSP 下把 /btw 画成 layer 里的 modal 弹窗,studio 的 BtwPanel 读它的问答、
-// 不画 omp 的弹窗;提问 / 追问 / 取消都是主进程在后台对弹窗发的事件(action / select / edit),回答收尾后自动关弹窗。
-// 假 omp 只在事件和录制逐字相同时才往下放帧,所以走完就证明事件发对了;话题 id 靠会话旁边的 btw-history/,
-// 这里在假 omp 收到 `/btw <问题>` 时写(和真实 omp 一样)。
-test("旁路提问面板(TSP):长主对话中问答和追问可读,再问、取消的事件序列和录制一致", async () => {
+// 旁路提问路线 B(19.9.2 omp.btw.aside 结构夹具):原生 omp.btw.aside 卡直接画在过程区不隐藏;
+// 点原生卡 Follow up 后 studio 输入框切到 omp.editor.btw 仍可正常发送,追问回合也落在原生卡里。假 omp 只在事件逐字匹配时往下放帧。
+test("旁路提问路线 B(TSP,19.9.2 aside):输入框发起后过程区原生显示 aside 卡,点 Follow up 后用 studio 输入框追问并显示原生结果", async () => {
   test.setTimeout(120_000);
-  const events = recordedUserEvents(loadTspFixture("btw")).map((entry) => entry.event);
-  const originalQuestion = "Reply with exactly the word: pong";
-  const openingQuestion = `${"现在整体任务进展如何，已经完成哪些工作，还有哪些没有完成？请按任务说明。".repeat(3)} ${originalQuestion}`;
-  events.find((event) => event["text"] === `/btw ${originalQuestion}`)!["text"] = `/btw ${openingQuestion}`;
-  const originalNote = String(events[0]!["text"]);
-  const note = `${originalNote}\n\n`.repeat(300).trim();
-  events[0]!["text"] = note;
-  const scratch = await mkdtemp(path.join(os.tmpdir(), "omp btw e2e-"));
-  // 加长主对话、首问和追问答案，交互仍按原录制回放。
-  const fixture = path.join(scratch, "btw-long.jsonl");
-  await writeFile(
-    fixture,
-    (await readFile(path.join(root, "fixtures", "tsp", "btw.jsonl"), "utf8"))
-      .replaceAll(JSON.stringify(originalNote), JSON.stringify(note))
-      .replaceAll(originalQuestion, openingQuestion)
-      .replaceAll(JSON.stringify("gamma"), JSON.stringify("gamma\n\n".repeat(50).trim())),
-  );
-  const sessionFile = path.join(scratch, "session.jsonl");
-  await writeFile(sessionFile, "{}\n");
-  const { launched, received, cleanup } = await start(fixture, { FAKE_TSP_SESSION_FILE: sessionFile });
-  const topics: Record<string, { id: string; answer: string; status: string }> = {
-    [`/btw ${openingQuestion}`]: { id: "15af3d5a2937f9fd", answer: "pong", status: "complete" },
-    "/btw Reply with exactly the word: ping": { id: "15af3d67d7b7f9ff", answer: "ping", status: "complete" },
-    "/btw Write a 400 word essay about trees.": { id: "15af3d7a2c37fa00", answer: "# Trees", status: "cancelled" },
-  };
-  const written = new Set<string>();
-  // omp 收到问题就把话题落到会话旁边的 btw-history/(测试进程里轮询假 omp 的收件记录来写)。
-  const writer = setInterval(() => {
-    void received().then(async (sent) => {
-      for (const event of sent) {
-        const text = event["text"];
-        const topic = typeof text === "string" ? topics[text] : undefined;
-        if (event["ev"] !== "send" || !topic || typeof text !== "string" || written.has(topic.id)) continue;
-        written.add(topic.id);
-        const dir = path.join(scratch, "session", "btw-history");
-        await mkdir(dir, { recursive: true });
-        const now = Date.now();
-        await writeFile(
-          path.join(dir, `entry-${topic.id}.json`),
-          JSON.stringify({
-            question: text.slice(5),
-            answer: topic.answer,
-            status: topic.status,
-            createdAt: now,
-            updatedAt: now,
-            id: topic.id,
-            leafId: "leaf",
-          }),
-        );
-      }
-    });
-  }, 50);
+  const { launched, received, cleanup } = await start("btw-19-9");
   try {
     const { page } = launched;
-    await page.setViewportSize({ width: 900, height: 700 });
-    await sendFirst(page, note);
-    // 第一句话由主进程等 omp 输入框可发送后异步 send:等它到了 omp 再问 /btw,事件先后才和录制一致。
-    await expect
-      .poll(async () => (await received()).some((event) => event["ev"] === "send"), { timeout: 30_000 })
-      .toBe(true);
-    // omp 的旁路提问弹窗一次也不能画出来(overlay 节点的 data-id 是 layer.ov-*)。
-    await page.evaluate(() => {
-      const g = globalThis as unknown as {
-        document: { querySelector(s: string): unknown; documentElement: unknown };
-        MutationObserver: new (cb: () => void) => { observe(target: unknown, o: object): void };
-        __btwOverlay: boolean;
-      };
-      g.__btwOverlay = false;
-      new g.MutationObserver(() => {
-        if (g.document.querySelector('[data-testid="tsp-view"] [data-id^="layer.ov-"]')) g.__btwOverlay = true;
-      }).observe(g.document.documentElement, { subtree: true, childList: true, attributes: true });
-    });
-
-    const panel = page.getByTestId("btw-panel");
     const composer = page.getByTestId("composer-input");
-    const turns = panel.getByTestId("btw-turn");
-    // 1) 输入框里 /btw <问题>:studio 接管(tsp: studio),打开面板、问 omp;主轮还在输出时就能问。
-    await composer.fill(`/btw ${openingQuestion}`);
-    // 斜杠菜单只在"正在输入命令名"（没有空格）时开；带了问题的整句 fill 进去后菜单是关的，Enter 才是发送而不是选菜单项。
-    await expect(page.getByTestId("slash-menu")).toHaveCount(0);
-    await page.keyboard.press("Enter");
-    await expect(panel).toBeVisible();
-    await expect(turns).toHaveCount(1);
-    await expect(turns.first()).toHaveAttribute("data-status", "complete", { timeout: 30_000 });
-    await expect(turns.first()).toContainText("pong");
-    await expectNoOverflow(panel);
-    await expect(turns.first().locator(".btw-q")).toBeInViewport({ ratio: 1 });
-    await expect(turns.first().locator(".md")).toBeInViewport({ ratio: 1 });
-    await expect(async () => {
-      const question = await turns.first().locator(".btw-q").boundingBox();
-      const answer = await turns.first().locator(".md").boundingBox();
-      expect(question).not.toBeNull();
-      expect(answer).not.toBeNull();
-      expect(question!.x).toBeGreaterThan(answer!.x + 20);
-      expect(Math.abs(question!.x + question!.width - answer!.x - answer!.width)).toBeLessThanOrEqual(1);
-    }).toPass({ timeout: 5_000 });
-    await expect(turns.first().locator(".btw-q")).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-    await expect(turns.first().locator(".btw-q")).toHaveText(openingQuestion);
-    await page.setViewportSize({ width: 545, height: 560 });
-    await expectNoOverflow(panel);
-    await page.setViewportSize({ width: 900, height: 700 });
-    // 2) 面板里"新话题"再问 ping:两个话题标签。
-    await panel.getByTestId("btw-new-topic").click();
-    await panel.getByTestId("btw-input").fill("Reply with exactly the word: ping");
-    await panel.getByTestId("btw-input").press("Enter");
-    await expect(panel.locator('[data-testid^="btw-topics-"]')).toHaveCount(2, { timeout: 30_000 });
-    await expect(turns.first()).toHaveAttribute("data-status", "complete", { timeout: 30_000 });
-    await expect(turns.first()).toContainText("ping");
-    // 3) 选回 pong 话题追问:主进程在后台开历史 → select → follow-up → 填字 → send。
-    // 完整问题保存在 title 上，选回首问以 pong 结尾的话题。
-    await panel.locator('[data-testid^="btw-topics-"][title$="pong"]').click();
-    await expect(turns.first()).toContainText("pong");
-    await panel.getByTestId("btw-input").fill("Say gamma");
-    await panel.getByTestId("btw-input").press("Enter");
-    await expect(turns).toHaveCount(2, { timeout: 30_000 });
-    await expect(turns.nth(1)).toHaveAttribute("data-status", "complete", { timeout: 30_000 });
-    await expect(turns.nth(1)).toContainText("gamma");
-    for (const theme of ["dark", "light"] as const) {
-      await setLocaleTheme(page, "en", theme);
-      const followUp = (await turns.nth(1).locator(".btw-q").boundingBox())!;
-      const reply = (await turns.nth(1).locator(".md").boundingBox())!;
-      expect(followUp.x).toBeGreaterThan(reply.x + 20);
-      expect(Math.abs(followUp.x + followUp.width - reply.x - reply.width)).toBeLessThanOrEqual(1);
-      await expect(turns.nth(1).locator(".btw-q")).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-    }
-    await setLocaleTheme(page, "en", "light");
-    await expectNoOverflow(panel);
-    await turns.nth(1).locator(".btw-q").scrollIntoViewIfNeeded();
-    await expect(turns.nth(1).locator(".btw-q")).toBeInViewport({ ratio: 1 });
-    const lastParagraph = turns.nth(1).locator(".md p").last();
-    await lastParagraph.scrollIntoViewIfNeeded();
-    await expect(lastParagraph).toBeInViewport({ ratio: 1 });
-    const mainPanel = (await page.getByTestId("main-panel").boundingBox())!;
-    expect((await panel.boundingBox())!.height).toBeLessThanOrEqual(mainPanel.height * 0.45 + 1);
-    await expect(page.getByTestId("composer-input")).toBeInViewport({ ratio: 1 });
-    // 复制答案:头部的按钮把当前话题最新一问的答案写进系统剪贴板(渲染进程剪贴板),图标变成对勾(读屏播报"已复制"),不弹 toast。
-    const unlock = await lockClipboard();
-    try {
-      await launched.app.evaluate(({ clipboard }) => clipboard.writeText("原来的内容"));
-      await panel.getByTestId("btw-copy-answer").click();
-      await expect
-        .poll(() => launched.app.evaluate(({ clipboard }) => clipboard.readText()), { timeout: 10_000 })
-        .toContain("gamma");
-      await expect(panel.getByTestId("btw-copy-answer")).toContainText(/已复制|Copied/);
-    } finally {
-      await unlock();
-    }
-    // 4) 长回答:回答中面板显示"取消提问",点它 → 已取消,保留已收到的部分。
-    await panel.getByTestId("btw-new-topic").click();
-    await panel.getByTestId("btw-input").fill("Write a 400 word essay about trees.");
-    await panel.getByTestId("btw-input").press("Enter");
-    await expect(panel.getByTestId("btw-cancel")).toBeVisible({ timeout: 30_000 });
-    await panel.getByTestId("btw-cancel").click();
-    await expect(turns.first()).toHaveAttribute("data-status", "cancelled", { timeout: 30_000 });
-    await expect(turns.first()).toContainText("Trees");
-
-    // omp 的弹窗没画过;假 omp 收到的事件和录制逐字相同(第一句主轮消息 + 提问 / 关弹窗 / 追问 / 取消)。
-    expect(await page.evaluate(() => (globalThis as unknown as { __btwOverlay: boolean }).__btwOverlay)).toBe(false);
-    await expect.poll(async () => (await received(["edit"])).length, { timeout: 30_000 }).toBe(events.length);
-    expect(await received(["edit"])).toEqual(events);
-    // 面板之外 omp 的主对话里没有 "/btw" 这句话。
-    await expect(role(page, "omp.user").filter({ hasText: "/btw" })).toHaveCount(0);
-  } finally {
-    clearInterval(writer);
-    await cleanup();
-    await rm(scratch, { recursive: true, force: true });
-  }
-});
-
-// 旁路提问面板(omp 19.0.1 录制 btw-19):新问题画成 main 里的便签(omp.btw.note),追问仍走历史弹窗。studio 读便签、不画它,
-// 取消是对便签发 `action btw-stop`;假 omp 只在事件和录制逐字相同时往下放帧。
-test("旁路提问面板(TSP,omp 19 便签):问、再问、追问、取消都能用,omp 的便签和弹窗一次也没画", async () => {
-  test.setTimeout(120_000);
-  const events = recordedUserEvents(loadTspFixture("btw-19")).map((entry) => entry.event);
-  const scratch = await mkdtemp(path.join(os.tmpdir(), "omp btw19 e2e-"));
-  const sessionFile = path.join(scratch, "session.jsonl");
-  await writeFile(sessionFile, "{}\n");
-  const { launched, received, cleanup } = await start("btw-19", { FAKE_TSP_SESSION_FILE: sessionFile });
-  const topics: Record<string, string> = {
-    "/btw Reply with exactly the word: pong": "15d63b0638e5fe76",
-    "/btw Reply with exactly the word: ping": "15d63b07e4e5fe77",
-    "/btw Write a 400 word essay about trees.": "15d63b0aa3a5fe78",
-  };
-  const written = new Set<string>();
-  const writer = setInterval(() => {
-    void received().then(async (sent) => {
-      for (const event of sent) {
-        const text = event["text"];
-        const id = typeof text === "string" ? topics[text] : undefined;
-        if (event["ev"] !== "send" || id === undefined || typeof text !== "string" || written.has(id)) continue;
-        written.add(id);
-        const dir = path.join(scratch, "session", "btw-history");
-        await mkdir(dir, { recursive: true });
-        const now = Date.now();
-        await writeFile(
-          path.join(dir, `entry-${id}.json`),
-          JSON.stringify({
-            question: text.slice(5),
-            answer: "",
-            status: "running",
-            createdAt: now,
-            updatedAt: now,
-            id,
-            leafId: "leaf",
-          }),
-        );
-      }
-    });
-  }, 50);
-  try {
-    const { page } = launched;
-    await page.evaluate(() => {
-      const g = globalThis as unknown as {
-        document: { querySelector(s: string): unknown; documentElement: unknown };
-        MutationObserver: new (cb: () => void) => { observe(target: unknown, o: object): void };
-        __btwDrawn: boolean;
-      };
-      g.__btwDrawn = false;
-      new g.MutationObserver(() => {
-        if (
-          g.document.querySelector(
-            '[data-testid="tsp-view"] [data-role^="omp.btw.note"], [data-testid="tsp-view"] [data-role="omp.overlay.btwHistory"]',
-          )
-        )
-          g.__btwDrawn = true;
-      }).observe(g.document.documentElement, { subtree: true, childList: true, attributes: true });
-    });
-    // 先有任务(录制里第一句是主会话的消息),再问 /btw。
-    await sendFirst(page, String(events[0]!["text"]));
-    await expect
-      .poll(async () => (await received()).some((event) => event["ev"] === "send"), { timeout: 30_000 })
-      .toBe(true);
-    const panel = page.getByTestId("btw-panel");
-    const composer = page.getByTestId("composer-input");
-    const turns = panel.getByTestId("btw-turn");
     await composer.fill("/btw Reply with exactly the word: pong");
-    await expect(page.getByTestId("slash-menu")).toHaveCount(0);
-    await page.keyboard.press("Enter");
-    await expect(turns).toHaveCount(1, { timeout: 30_000 });
-    await expect(turns.first()).toHaveAttribute("data-status", "complete", { timeout: 30_000 });
-    await expect(turns.first()).toContainText("pong");
-    await panel.getByTestId("btw-new-topic").click();
-    await panel.getByTestId("btw-input").fill("Reply with exactly the word: ping");
-    await panel.getByTestId("btw-input").press("Enter");
-    await expect(panel.locator('[data-testid^="btw-topics-"]')).toHaveCount(2, { timeout: 30_000 });
-    await expect(turns.first()).toContainText("ping");
-    await panel.locator('[data-testid^="btw-topics-"][title$="pong"]').click();
-    await panel.getByTestId("btw-input").fill("Now reply with exactly the word: again");
-    await panel.getByTestId("btw-input").press("Enter");
-    await expect(turns).toHaveCount(2, { timeout: 30_000 });
-    await expect(turns.nth(1)).toHaveAttribute("data-status", "complete", { timeout: 30_000 });
-    await expect(turns.nth(1)).toContainText("again");
-    await panel.getByTestId("btw-new-topic").click();
-    await panel.getByTestId("btw-input").fill("Write a 400 word essay about trees.");
-    await panel.getByTestId("btw-input").press("Enter");
-    await expect(panel.getByTestId("btw-cancel")).toBeVisible({ timeout: 30_000 });
-    await panel.getByTestId("btw-cancel").click();
-    await expect(turns.first()).toHaveAttribute("data-status", "cancelled", { timeout: 30_000 });
-    // 取消保留已经收到的部分。
-    await expect(turns.first()).toContainText("Standing Archive");
+    // /btw 的完整写法与 omp 别名一致交给 omp 弹补全列表(按 Esc 关掉弹窗再发)。
+    await page.keyboard.press("Escape");
+    await composer.press("Enter");
 
-    expect(await page.evaluate(() => (globalThis as unknown as { __btwDrawn: boolean }).__btwDrawn)).toBe(false);
-    await expect.poll(async () => (await received(["edit"])).length, { timeout: 30_000 }).toBe(events.length);
-    expect(await received(["edit"])).toEqual(events);
+    const aside = role(page, "omp.btw.aside");
+    await expect(aside).toHaveCount(1, { timeout: 30_000 });
+    await expect(aside).toContainText("Reply with exactly the word: pong");
+    await expect(aside.locator('[data-role="omp.btw.aside.answer"]')).toContainText("pong");
+
+    // 点原生卡上的 Follow up 图标：studio 输入框不失联（B2），接着在 studio 输入框追问，原生卡显示追问回合。
+    await aside.getByTitle("Follow up in this thread").click();
+    await composer.fill("Say gamma");
+    await composer.press("Enter");
+    await expect(aside.locator('[data-role="omp.btw.aside.answer"]')).toHaveCount(2, { timeout: 30_000 });
+    await expect(aside.locator('[data-role="omp.btw.aside.answer"]').nth(1)).toContainText("gamma");
+    await expect(composer).toHaveValue("");
+
+    // 假 omp 只收到这三次事件（严格逐字回放已核对）：/btw send、btw-reply action、追问 send。
+    const sent = (await received()).filter((event) => event["ev"] !== "ack");
+    expect(sent.map((event) => [event["ev"], event["act"] ?? event["text"]])).toEqual([
+      ["send", "/btw Reply with exactly the word: pong"],
+      ["action", "btw-reply"],
+      ["send", "Say gamma"],
+    ]);
   } finally {
-    clearInterval(writer);
     await cleanup();
-    await rm(scratch, { recursive: true, force: true });
   }
 });
 

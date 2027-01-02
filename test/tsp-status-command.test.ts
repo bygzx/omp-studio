@@ -130,6 +130,15 @@ describe("runSessionCommand：识别 inline 的 omp.notice.info 回执", () => {
     expect(count).toBe(2);
   });
 
+  it("窗口内混入无关 omp.notice.warning 行时不当成回执也不误判失败", async () => {
+    const doc = baseDoc();
+    const commands = commandsFor(doc, () => {
+      addNoticeRow(doc, "n/warn", "Background advisor warning", "omp.notice.warning");
+      addNoticeRow(doc, "n/ok", "Reloaded. Changes apply with the next request.");
+    });
+    expect(await commands.runSessionCommand("/reload keep")).toBe("Reloaded. Changes apply with the next request.");
+  });
+
   it("旧版 toast（k=toast role=omp.toast.status）回执继续兼容", async () => {
     const doc = baseDoc();
     const commands = commandsFor(doc, () => {

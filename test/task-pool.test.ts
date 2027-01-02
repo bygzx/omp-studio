@@ -109,7 +109,7 @@ async function harness(
     gate?: Promise<void>;
     /** 启动前写进 tasks.json 的任务记录（项目是 projectDir，id SEED_PROJECT）。 */
     seed?: Partial<TaskRecord>[];
-    sessionInUse?: (sessionFile: string) => Promise<boolean>;
+    sessionInUse?: (sessionFile: string) => Promise<boolean | "unknown">;
     waitBeforeRecheck?: () => Promise<void>;
   } = {},
 ): Promise<Harness> {
@@ -623,7 +623,7 @@ describe("任务池：删除会话（经 omp 的 /delete，issue #10）", () => 
     expect(h.events.removed).toEqual([]);
   }, 60_000);
 
-  it("别的 omp 正开着这个会话（omp session lease）：拒绝，不起进程，文件和记录都不动", async () => {
+  it("别的 omp 正开着这个会话或租约未知（omp session lease）：拒绝并提示稍后重试，不起进程，文件和记录都不动", async () => {
     const file = await sessionFile("被占着.jsonl");
     const asked: string[] = [];
     const h = await harness({
@@ -786,6 +786,28 @@ describe("任务池：恢复前看会话租约（issue #11）", () => {
     expect(h.launches).toEqual([]);
 
     held = false;
+    await h.pool.openTask(id);
+    await h.events.until(id, (s) => s.status === "idle");
+    expect(h.launches.map((launch) => launch.sessionFile)).toEqual([file]);
+  }, 60_000);
+
+  it("租约状态 unknown：resume 报 session_lease_unknown、删除拒绝并提示稍后重试，恢复后再开可正常 --resume", async () => {
+    const file = await sessionFile("租约未知.jsonl");
+    let unknown = true;
+    const h = await harness({
+      seed: [{ sessionFile: file }],
+      sessionInUse: async () => (unknown ? "unknown" : false),
+    });
+    const id = "seed-0" as TaskId;
+    await h.pool.openTask(id);
+    const failed = await h.events.until(id, (s) => s.status === "error");
+    expect(failed.error?.kind).toBe("session_lease_unknown");
+    expect(h.launches).toEqual([]);
+    await expect(h.pool.sendPrompt(id, { text: "hi", whenBusy: "steer" })).rejects.toThrow("lease state is unknown");
+    await expect(h.pool.deleteTask(id)).rejects.toThrow("the session lease state is unknown");
+    expect(h.temporaryLaunches).toEqual([]);
+
+    unknown = false;
     await h.pool.openTask(id);
     await h.events.until(id, (s) => s.status === "idle");
     expect(h.launches.map((launch) => launch.sessionFile)).toEqual([file]);

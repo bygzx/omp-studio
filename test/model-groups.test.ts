@@ -112,6 +112,33 @@ describe("角色", () => {
     expect(parseRoleSelector("plain")).toBeNull();
   });
 
+  it("auto/inherit/off 后缀也拆掉；模型 id 自带冒号只在最后一段是档位时拆；逗号多选择器不误拆", () => {
+    expect(parseRoleSelector("anthropic/claude-sonnet:auto")).toEqual({
+      provider: "anthropic",
+      modelId: "claude-sonnet",
+    });
+    expect(parseRoleSelector("anthropic/claude-sonnet:inherit")).toEqual({
+      provider: "anthropic",
+      modelId: "claude-sonnet",
+    });
+    expect(parseRoleSelector("anthropic/claude-sonnet:off")).toEqual({
+      provider: "anthropic",
+      modelId: "claude-sonnet",
+    });
+    expect(parseRoleSelector("openrouter/meta/llama:free")).toEqual({
+      provider: "openrouter",
+      modelId: "meta/llama:free",
+    });
+    expect(parseRoleSelector("openrouter/meta/llama:free:high")).toEqual({
+      provider: "openrouter",
+      modelId: "meta/llama:free",
+    });
+    expect(parseRoleSelector("anthropic/claude-sonnet:high,openai/gpt-5:low")).toEqual({
+      provider: "anthropic",
+      modelId: "claude-sonnet:high,openai/gpt-5:low",
+    });
+  });
+
   it("标签 = omp 的对话角色 + 指到列表中模型的自定义角色；特定能力的角色不进标签；徽标按标签顺序挂到模型上", () => {
     const view = roleView(
       {
@@ -144,5 +171,19 @@ describe("角色", () => {
     expect(view.badges.get("m:anthropic/claude-haiku")).toBeUndefined();
     expect(view.modelOf["smol"]).toBeNull();
     expect(view.modelOf["task"]?.name).toBe("GPT-5");
+  });
+
+  it("角色值带 auto/inherit 后缀也能认出模型；逗号多选择器不误认成某个模型", () => {
+    const view = roleView(
+      {
+        default: "openai/gpt-5:auto",
+        task: "anthropic/claude-sonnet:inherit",
+        smol: "openai/gpt-5:high,anthropic/claude-sonnet:low",
+      },
+      models,
+    );
+    expect(view.modelOf["default"]?.name).toBe("GPT-5");
+    expect(view.modelOf["task"]?.name).toBe("Claude Sonnet");
+    expect(view.modelOf["smol"]).toBeNull();
   });
 });

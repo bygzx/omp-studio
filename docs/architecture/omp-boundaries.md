@@ -12,10 +12,11 @@ omp-studio 和终端版 omp、别人装的 omp 共用一台机器和一份 `~/.o
 ## `~/.omp`
 
 - **和终端版共用**，只读可以；修改只经 omp 的命令（RPC、`omp config set`），不自己写配置或会话文件，否则两边互相写坏。改设置不另存副本、不用 `--config` 覆盖。
-- **会话和终端版共用，同一时刻只该有一个 omp 写它**：omp 按会话 id 持有租约，别的进程占着时后写的那个第一次写盘就悄悄分叉到新的兄弟文件（`omp://session.md`「Persistence Guarantees and Failure Model」）。studio 起 `--resume` 前和删除会话前都先问 `omp session lease`（只观察、不占用），被占着就不动；终端要接着用 studio 开着的会话时，用户先在 studio 关掉这个任务的标签页（结束它的 omp）。见 [task-model.md](task-model.md)「恢复前看租约」「进程的生命周期」（issue #11）。
-- **自动写入只有两处**，都是未设置时经 `omp config set` 写一次、用户设过就不碰：
+- **会话和终端版共用，同一时刻只该有一个 omp 写它**：omp 按会话 id 持有租约，别的进程占着时后写的那个第一次写盘就悄悄分叉到新的兄弟文件（`omp://session.md`「Persistence Guarantees and Failure Model」）。studio 起 `--resume` 前和删除会话前都先问 `omp session lease --json`（只观察、不占用，`sessionLeaseState` 返回 `held` / `free` / `unknown`）：`held` 不动；`unknown` 时 `--resume` 和删除也都拒绝并提示“会话租约状态未知，请稍后重试”，不放进新开分叉会话的分支（D5，所有者定 2027-01-02）；检查本身失败（如低版本无 `session lease`、超时）仍记 WARN 后照常起（所有者定，2026-11-12）。终端要接着用 studio 开着的会话时，用户先在 studio 关掉这个任务的标签页（结束它的 omp）。见 [task-model.md](task-model.md)「恢复前看租约」「进程的生命周期」（issue #11）。
+- **自动写入只有三处**，都是未设置时经 `omp config set` 写、用户显式设过（即使等于 omp 默认值）就不碰：
   - `goal.continuationModes` 加上 `rpc`（`omp-config/goal-default.ts`）；
-  - `startup.setupWizard` 设为 `false`，免得 omp 的首次运行引导占满第一个 TSP 任务（`omp-config/setup-wizard-default.ts`，仓库所有者 2026-10-21 批准）。
+  - `startup.setupWizard` 设为 `false`，免得 omp 的首次运行引导占满第一个 TSP 任务（`omp-config/setup-wizard-default.ts`，仓库所有者 2026-10-21 批准）；
+  - D1 启动默认（选项 A，`omp-config/input-prediction-defaults.ts`，所有者定 2027-01-02）：串行写 `input.bareExitOnEmptySession=false`、`input.continueShortcuts=[]`、`composer.predictions=false`，防止首条单独 `q` 退出进程、`.`/`c` 被继续快捷键吞掉以及每轮多发一次不可见预测请求。所有者明确接受连带改变共用同一 `config.yml` 的终端版默认行为；逐键容错（如低版本无 `input.continueShortcuts` 抛 `Unknown setting` 时该键记 WARN，后续 `composer.predictions` 仍继续写），用户可在设置页改回。
 - **omp 已经算好的值直接用 RPC 给的**（模型的智能分 `int`、速度 `tps` 等，`get_available_models`），不自己读 omp 的库重算：omp 查库前会按 provider 的各种写法归一，studio 原样查时中转站和改过写法的 provider 大多查不到。
 - 让 omp 多出一种能力（provider、模型）时，先确认终端版 omp 和 `omp commit` 这类子命令也看得到；做法见 [client-accounts.md](client-accounts.md)「0. 结论」。
 
@@ -33,7 +34,7 @@ omp-studio 和终端版 omp、别人装的 omp 共用一台机器和一份 `~/.o
 
 ## 协议
 
-- **协议类型不手写**：`npm run omp:update-wire -- <omp 版本>` 从官方 tag 拷贝 RPC 和 TSP 的类型，不装 `@oh-my-pi/pi-coding-agent` npm 包（oxlint 拦这个 import）。生成类型：`src/shared/omp-wire/rpc-wire.generated.ts`、`src/shared/tsp/tsp.generated.ts`（连同它引用的 `shell-viz.generated.ts`、`shell-trace.generated.ts`、`rich-text.generated.ts`），当前对应 omp 19.8.0。脚本先全部下载、转换、校验，成功后才统一写盘；换完 TSP 类型要看 `tsp-session.ts` 的 `UNSUPPORTED_KINDS`（当前排除 `json`、`attachment`、`el`）：新种类默认进 hello 的 `kinds`，omp 就会改发它，没写组件前要排除；`styles`、`live-audio`、`window` 等未实现的终端 feature 也不声明。`jobs`（omp 19.8 的 dock 逐作业行 `omp.hud.jobs`）已声明：studio 从这些行读运行中作业的 id / 命令 / 已运行时间，驱动自己的药丸与 `jobs.open=<id>` / `jobs.cancel=<id>`，并在渲染时隐藏原生重复行（`node-blank.ts` 的 `isHiddenDockJob`；缩略终端的 `console.*` 行保留）；不声明时 19.8 的 `omp.hud.seg` 只有总数、没有逐作业行。
+- **协议类型不手写**：`npm run omp:update-wire -- <omp 版本>` 从官方 tag 拷贝 RPC 和 TSP 的类型，不装 `@oh-my-pi/pi-coding-agent` npm 包（oxlint 拦这个 import）。生成类型：`src/shared/omp-wire/rpc-wire.generated.ts`、`src/shared/tsp/tsp.generated.ts`（连同它引用的 `shell-viz.generated.ts`、`shell-trace.generated.ts`、`rich-text.generated.ts`），当前对应 omp 19.9.2。脚本先全部下载、转换、校验，成功后才统一写盘；换完 TSP 类型要看 `tsp-session.ts` 的 `UNSUPPORTED_KINDS`（当前排除 `json`、`attachment`、`el`）：新种类默认进 hello 的 `kinds`，omp 就会改发它，没写组件前要排除；`styles`、`live-audio`、`window` 等未实现的终端 feature 也不声明。`jobs`（omp 19.8 的 dock 逐作业行 `omp.hud.jobs`）已声明：studio 从这些行读运行中作业的 id / 命令 / 已运行时间，驱动自己的药丸与 `jobs.open=<id>` / `jobs.cancel=<id>`，并在渲染时隐藏原生重复行（`node-blank.ts` 的 `isHiddenDockJob`；缩略终端的 `console.*` 行保留）；不声明时 19.8 的 `omp.hud.seg` 只有总数、没有逐作业行。
 - 不用 wire schema / TSP 规范里没有的命令、事件或 role；要用先问仓库所有者。
 - **任务只有一种引擎：TSP**（伪终端里的交互式 omp），不做经典 rpc 任务引擎（仓库所有者 2026-10-21 批准），见 [tsp-migration.md](tsp-migration.md) §11。
 - **rpc-ui 后台进程**（`serviceOmp`、`service/project-omp.ts`；登录、模型列表、斜杠命令列表、内置命令，不跑任务对话）：启动参数用 `--mode rpc-ui`（`--rpc` 会退回 TUI、往 stdout 输出 ANSI）；先 `negotiate_protocol` 协商 v2，处理 `rpc_chunk` 分块，不假设一行就是一个完整事件。见 [omp-rpc.md](omp-rpc.md)。

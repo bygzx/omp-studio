@@ -14,7 +14,10 @@ export function TaskStatusLine({ task }: { task: TaskState }) {
   const t = useT();
   const speed = useSpeed(task);
   const usage = task.sessionUsage;
-  const hit = usage === null ? null : cacheHitRate(usage.tokens);
+  const hit =
+    usage === null || usage.cacheReadMissing === true || usage.cacheReadPartial === true
+      ? null
+      : cacheHitRate(usage.tokens);
   // 整个会话（含压缩前）的总数：压缩后不变小；还没读到会话文件时退回 omp 口径的数
   const total = usage === null ? 0 : (usage.wholeTokens ?? usage.tokens.total);
   return (

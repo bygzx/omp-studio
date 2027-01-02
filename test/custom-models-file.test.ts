@@ -1021,3 +1021,151 @@ describe("按 ID 预填的环境变量名", () => {
     expect(defaultEnvName("--")).toBe("");
   });
 });
+
+describe("api 全集与写保护（OMP-37）", () => {
+  it("判定 / runner API 能保存；google-gemini-cli 读得出来但保存被拒（不得原样写回）", () => {
+    const judged = applied(
+      null,
+      input({ id: "judge", baseUrl: "https://judge.example.com", api: "typesafe", models: [model("jev-latest")] }),
+    );
+    expect(parseProviders(judged, noEnv)).toMatchObject({
+      ok: true,
+      providers: [{ id: "judge", api: "typesafe" }],
+    });
+
+    const file = `providers:
+  gemini:
+    baseUrl: https://gemini.example.com/v1
+    apiKey: OLD_KEY
+    api: google-gemini-cli
+    models:
+      - id: m
+`;
+    const parsed = parseProviders(file, noEnv);
+    expect(parsed.ok && parsed.providers[0]?.api).toBe("google-gemini-cli");
+
+    expect(
+      applyProvider(
+        file,
+        input({
+          id: "gemini",
+          baseUrl: "https://new.example.com/v1",
+          api: "google-gemini-cli",
+          key: { kind: "literal", value: "sk-new" },
+          models: [model("m")],
+        }),
+        "edit",
+      ),
+    ).toEqual({ ok: false, code: "invalid-api" });
+    expect(applyProvider(null, input({ id: "gemini", api: "google-gemini-cli", models: [model("m")] }), "add")).toEqual(
+      { ok: false, code: "invalid-api" },
+    );
+
+    const fixed = applied(
+      file,
+      input({
+        id: "gemini",
+        baseUrl: "https://new.example.com/v1",
+        api: "typesafe",
+        key: { kind: "literal", value: "sk-new" },
+        models: [model("m")],
+      }),
+      "edit",
+    );
+    expect(fixed).toContain("api: typesafe");
+    expect(fixed).toContain("baseUrl: https://new.example.com/v1");
+    expect(fixed).toContain("apiKey: sk-new");
+  });
+
+  it("input 模态保留：切换图片开关只增删 image，audio / video 等原样留下，text 在前", () => {
+    const file = `providers:
+  relay:
+    baseUrl: https://relay.example.com/v1
+    apiKey: K
+    api: openai-completions
+    models:
+      - id: omni
+        input: [ text, image, audio, video ]
+      - id: plain
+        input: [ text, video ]
+`;
+    const text = applied(
+      file,
+      input({
+        id: "relay",
+        key: { kind: "keep" },
+        models: [model("omni", { images: false }), model("plain", { images: true })],
+      }),
+      "edit",
+    );
+    const doc = parseYaml(text) as { providers: Record<string, { models: { id: string; input?: string[] }[] }> };
+    expect(doc.providers.relay?.models).toEqual([
+      { id: "omni", input: ["text", "audio", "video"] },
+      { id: "plain", input: ["text", "image", "video"] },
+    ]);
+    const parsed = parseProviders(text, noEnv);
+    expect(parsed.ok && parsed.providers[0]?.models.map((m) => m.images)).toEqual([false, true]);
+  });
+
+  it("sendsAnthropic：modelOverrides.<id>.api=anthropic-messages 也算（map 与数组形状都兼容）", () => {
+    const file = `providers:
+  viaOverride:
+    baseUrl: https://a.example.com
+    apiKey: K
+    api: openai-completions
+    models: [{ id: m }]
+    modelOverrides:
+      m:
+        api: anthropic-messages
+  fixed:
+    baseUrl: https://a.example.com
+    apiKey: K
+    auth: apiKey
+    api: openai-completions
+    models: [{ id: m }]
+    modelOverrides:
+      m:
+        api: anthropic-messages
+  arrayOverrides:
+    baseUrl: https://a.example.com
+    apiKey: K
+    api: openai-completions
+    models: [{ id: m }]
+    modelOverrides:
+      - api: anthropic-messages
+`;
+    const parsed = parseProviders(file, noEnv);
+    expect(parsed.ok && Object.fromEntries(parsed.providers.map((p) => [p.id, p.oauthShaping]))).toEqual({
+      viaOverride: true,
+      fixed: false,
+      arrayOverrides: true,
+    });
+
+    const saved = applied(file, input({ id: "viaOverride", key: { kind: "keep" }, models: [model("m")] }), "edit");
+    expect((parseYaml(saved) as { providers: Record<string, { auth?: string }> }).providers.viaOverride?.auth).toBe(
+      "apiKey",
+    );
+  });
+
+  it("isImageModel 识别 api: openrouter-images；改回对话时去掉它", () => {
+    const file = `providers:
+  relay:
+    baseUrl: https://relay.example.com/v1
+    apiKey: K
+    api: openai-completions
+    models:
+      - id: img
+        api: openrouter-images
+`;
+    const parsed = parseProviders(file, noEnv);
+    expect(parsed.ok && parsed.providers[0]?.models[0]?.image).toBe(true);
+    const text = applied(
+      file,
+      input({ id: "relay", key: { kind: "keep" }, models: [{ ...model("img"), image: false }] }),
+      "edit",
+    );
+    expect((parseYaml(text) as { providers: Record<string, { models?: unknown[] }> }).providers.relay?.models).toEqual([
+      { id: "img" },
+    ]);
+  });
+});

@@ -9,6 +9,7 @@ import type { HandlerGroup, ModelDefaults, OmpConfigSnapshot, ProjectId } from "
 import { toApprovalMode } from "../../shared/approval-mode.ts";
 import { goalContinuationKey } from "../../shared/ui/goal-continuation.ts";
 import { applyGoalContinuationDefault, isGoalContinuationExplicit } from "../omp-config/goal-default.ts";
+import { applyInputPredictionDefaults, isInputPredictionExplicit } from "../omp-config/input-prediction-defaults.ts";
 import { applySetupWizardDefault, isSetupWizardExplicit, setupWizardKey } from "../omp-config/setup-wizard-default.ts";
 import { registerStartupDefaults } from "../omp-config/startup-defaults.ts";
 import { readOmpKeybindings } from "../omp-config/keybindings.ts";
@@ -91,11 +92,36 @@ async function applySetupWizardDefaultOnStartup(): Promise<void> {
 }
 
 /**
- * 启动默认的入口：先 goal 再引导，依次执行（两个 `omp config set` 并发会互相覆盖 config.yml）。
+ * 启动时（omp 就绪后）：`input.bareExitOnEmptySession`、`input.continueShortcuts`、`composer.predictions`
+ * 用户没明确设置过的，依次经 `omp config set` 写 false / [] / false（D1 选项 A）。每次写成功后通知设置变更，失败只记 WARN。
+ */
+async function applyInputPredictionDefaultsOnStartup(): Promise<void> {
+  try {
+    await ompManager().ensureReady();
+    const results = await applyInputPredictionDefaults({
+      isExplicit: (key) => isInputPredictionExplicit(resolveAgentDir(), key),
+      write: async (key, valueJson) => {
+        await configService().set(key, valueJson);
+        emitEvent("ompConfigChanged", { key });
+      },
+    });
+    for (const { key, outcome, error } of results) {
+      if (outcome === "failed") log.warn(`${key} startup default failed`, error);
+      else log.info(`${key} startup default: ${outcome}`);
+    }
+  } catch (error) {
+    log.warn("input/prediction startup defaults failed", error instanceof Error ? error.message : error);
+  }
+}
+
+/**
+ * 启动默认的入口：先 goal、再引导、再输入/预测，依次执行（并发的 `omp config set` 会互相覆盖 config.yml）。
  * promise 登记到 startup-defaults，TSP 任务启动前等它（omp-config/startup-defaults.ts）。
  */
 export function applyOmpStartupDefaults(): Promise<void> {
-  const done = applyGoalContinuationDefaultOnStartup().then(applySetupWizardDefaultOnStartup);
+  const done = applyGoalContinuationDefaultOnStartup()
+    .then(applySetupWizardDefaultOnStartup)
+    .then(applyInputPredictionDefaultsOnStartup);
   registerStartupDefaults(done);
   return done;
 }
@@ -128,9 +154,14 @@ function configService(): OmpConfigService {
   return config;
 }
 
-/** `omp config list --json` 在 `cwd`（项目或任务目录，项目配置盖过全局）里的结果；null = 中性目录（只有全局配置）。结果是共用的，调用方不能改。 */
-export async function listOmpConfig(cwd: string | null): Promise<unknown> {
-  return configLists.list(cwd ?? (await serviceCwd()));
+/** `omp config list --json` 在 `cwd`（项目或任务目录，项目配置盖过全局）里的结果；null = 中性目录（只有全局配置）。结果是共用的，调用方不能改。scope 为 "project" 时只读项目层，不进合并结果的缓存。 */
+export async function listOmpConfig(cwd: string | null, scope?: "project"): Promise<unknown> {
+  const dir = cwd ?? (await serviceCwd());
+  if (scope === "project") {
+    const run = runOmpConfig(readyOmp().path, dir);
+    return listJson((args) => run(["list", "--scope", "project", ...args.slice(1)]));
+  }
+  return configLists.list(dir);
 }
 
 const modelDefaultsDeps: ModelDefaultsDeps = {

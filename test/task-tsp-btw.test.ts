@@ -7,7 +7,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { applyBtwEvent, isBtwRunning, type BtwHistoryRecord, type BtwUiEvent } from "../src/shared/btw.ts";
+import type { BtwHistoryRecord, BtwUiEvent } from "../src/shared/btw.ts";
 import type { ProjectId, StudioSettings, TaskId, TaskState } from "../src/shared/ipc.ts";
 import { TaskPool } from "../src/main/tasks/task-pool.ts";
 import { TaskRegistry } from "../src/main/tasks/task-registry.ts";
@@ -158,76 +158,30 @@ async function start(fixture = "btw"): Promise<{
   return { pool, id: created.id, log, btw, states, sessionFile, watch };
 }
 
-describe("TaskPool · TSP 任务的 /btw（btw.jsonl，假 omp 严格回放）", () => {
-  it("askBtw 经主输入框发 /btw，答案作为 btw 事件流回来；追问、取消、getBtw 都走同一条路", async () => {
-    const run = await start();
+describe("TaskPool · TSP 任务的 /btw（假 omp 严格回放）", () => {
+  it("路线 B：新话题经主输入框发 /btw，追问点原生 aside 卡 btw-reply 后用 omp.editor.btw 发送，不开旧弹窗", async () => {
+    const run = await start("btw-19-9");
     run.watch();
-    // 录制里的第一个用户操作是主轮的一句话：omp 在流式输出时提问。
-    await run.pool.sendPrompt(run.id, { text: "Write a 60 word note about rivers. No tools.", whenBusy: "steer" });
 
-    // askBtw 在 omp 开始回答后就返回；面板在回答期间不让再问（omp 也拒绝），所以每次等这一问收尾再问下一个。
-    const settled = async (): Promise<void> => {
-      const deadline = Date.now() + 10_000;
-      while (isBtwRunning(await run.pool.getBtw(run.id))) {
-        if (Date.now() > deadline) throw new Error("the side question never finished");
-        await new Promise((resolve) => setTimeout(resolve, 10));
-      }
-    };
-    expect(await run.pool.askBtw(run.id, "Reply with exactly the word: pong")).toBe(ids.pong);
-    await settled();
-    expect(await run.pool.askBtw(run.id, "Reply with exactly the word: ping")).toBe(ids.ping);
-    await settled();
+    const asked = await run.pool.askBtw(run.id, "Reply with exactly the word: pong");
+    expect(asked).toBe(ids.pong);
     expect(await run.pool.askBtw(run.id, "Say gamma", ids.pong)).toBe(ids.pong);
-    await settled();
-    expect(await run.pool.askBtw(run.id, "Write a 400 word essay about trees.")).toBe(ids.essay);
 
-    const running = await run.pool.getBtw(run.id);
-    expect(isBtwRunning(running)).toBe(true);
-    expect(running.map((record) => record.id)).toEqual([ids.essay, ids.ping, ids.pong]);
-    await expect(run.pool.askBtw(run.id, "another")).rejects.toThrow("still running");
-    expect(await run.pool.cancelBtw(run.id)).toBe(true);
-
-    // 取消后：镜像里是 cancelled，omp 的弹窗已被关掉（假 omp 收到了录制里的 close）。
     const deadline = Date.now() + 10_000;
     let records: BtwHistoryRecord[] = [];
     do {
       records = await run.pool.getBtw(run.id);
-      if (!isBtwRunning(records) && readLog(run.log).filter((r) => r.body?.["act"] === "close").length === 4) break;
+      if (records.some((record) => record.id === ids.pong)) break;
       await new Promise((resolve) => setTimeout(resolve, 20));
     } while (Date.now() < deadline);
-    expect(records.map((record) => [record.id, record.followUps?.length ?? 0])).toEqual([
-      [ids.essay, 0],
-      [ids.ping, 0],
-      [ids.pong, 1],
-    ]);
-    expect(records[0]!.status).toBe("cancelled");
-    expect(records[2]!.followUps![0]).toMatchObject({ question: "Say gamma", answer: "gamma", status: "complete" });
+    expect(records.map((record) => record.id)).toEqual([ids.pong]);
 
-    // 渲染进程按推送的事件推进，得到同一份话题（delta 不带 updatedAt，比较时不算）。
-    const strip = (list: readonly BtwHistoryRecord[]): unknown =>
-      JSON.parse(
-        JSON.stringify(list, (key, value: unknown) => (key === "updatedAt" || key === "createdAt" ? 0 : value)),
-      );
-    const projected = run.btw.reduce<readonly BtwHistoryRecord[]>((list, event) => applyBtwEvent(list, event), []);
-    expect(strip(projected)).toEqual(strip(records));
-
-    // 假 omp 收到的事件：发 /btw 的是主输入框（sf s:1），其余是对弹窗的 action / select / edit。
+    // 路线 B 只发主输入框 /btw、原生卡的 btw-reply action、追问编辑器 send，不发旧弹窗的 select / follow-up / edit / close。
     const received = readLog(run.log).filter((record) => record.verb === "e" && record.body?.["ev"] !== "ack");
-    expect(received.map((record) => record.body?.["act"] ?? record.body?.["ev"])).toEqual([
-      "send",
-      "send",
-      "close",
-      "send",
-      "close",
-      "send",
-      "select",
-      "follow-up",
-      "edit",
-      "send",
-      "close",
-      "send",
-      "stop",
-      "close",
+    expect(received.map((record) => [record.body?.["ev"], record.body?.["act"] ?? record.body?.["text"]])).toEqual([
+      ["send", "/btw Reply with exactly the word: pong"],
+      ["action", "btw-reply"],
+      ["send", "Say gamma"],
     ]);
   }, 60_000);
 
@@ -256,7 +210,7 @@ describe("TaskPool · TSP 任务的 /btw（btw.jsonl，假 omp 严格回放）",
     expect(records.map((record) => [record.id, record.question, record.status])).toEqual([[ids.ping, "q", "complete"]]);
   }, 60_000);
 
-  it("停止：回答中的旁路提问先 stop、再 close、等弹窗撤掉，之后才给主轮发 Esc（btw-stop.jsonl：真实 omp 里这样 Esc 才停得了主轮）", async () => {
+  it("停止：路线 B 下 studio 不驱动 btwHistory 弹窗，主轮停止直接发 Esc，不再先发弹窗 stop/close（btw-stop.jsonl）", async () => {
     const run = await start("btw-stop");
     await run.pool.sendPrompt(run.id, { text: "Write a 700 word essay about rivers. No tools.", whenBusy: "steer" });
     await run.pool.askBtw(run.id, "Write a 400 word essay about trees.");
@@ -270,7 +224,7 @@ describe("TaskPool · TSP 任务的 /btw（btw.jsonl，假 omp 严格回放）",
       if (sequence.includes("ESC")) break;
       await new Promise((resolve) => setTimeout(resolve, 20));
     } while (Date.now() < deadline);
-    // Esc 在 close 之后（弹窗撤掉之后）。
-    expect(sequence).toEqual(["send", "send", "stop", "close", "ESC"]);
+    // studio 未开弹窗，没有需要先 close 的 modal；Esc 直接发给主轮。
+    expect(sequence).toEqual(["send", "send", "ESC"]);
   }, 60_000);
 });

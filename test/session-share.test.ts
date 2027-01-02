@@ -34,10 +34,29 @@ describe("parseShareOutput", () => {
     });
   });
 
+  it("omp share --gist 输出 `Gist: <url>`、`Gist URL:`、`Share URL:` 三种行都能解析", () => {
+    expect(parseShareOutput("Gist: https://gist.github.com/me/abc123\n")).toMatchObject({
+      url: null,
+      gistUrl: "https://gist.github.com/me/abc123",
+    });
+    expect(parseShareOutput("Gist URL: https://gist.github.com/me/abc123\n").gistUrl).toBe(
+      "https://gist.github.com/me/abc123",
+    );
+    expect(parseShareOutput("Share URL: https://my.omp.sh/s/ab12#key\n").url).toBe("https://my.omp.sh/s/ab12#key");
+    expect(
+      parseShareOutput("share url: https://my.omp.sh/s/ab12#key\nGist: https://gist.github.com/me/abc123\n"),
+    ).toMatchObject({
+      url: "https://my.omp.sh/s/ab12#key",
+      gistUrl: "https://gist.github.com/me/abc123",
+    });
+  });
+
   it("认不出链接：url 为 null，原文原样返回（界面显示它）；非 http(s) 的链接不接受", () => {
     expect(parseShareOutput("Session shared\n")).toEqual({ url: null, gistUrl: null, text: "Session shared\n" });
     expect(parseShareOutput("Share URL: javascript:alert(1)\n").url).toBeNull();
     expect(parseShareOutput("Share URL: file:///C:/secret\n").url).toBeNull();
+    expect(parseShareOutput("Gist: javascript:alert(1)\n").gistUrl).toBeNull();
+    expect(parseShareOutput("Gist URL: file:///C:/secret\n").gistUrl).toBeNull();
     expect(parseShareOutput("").url).toBeNull();
   });
 });

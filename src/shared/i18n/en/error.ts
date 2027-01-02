@@ -13,6 +13,7 @@ export const error = {
   sessionMissing: "This task's session file was deleted. Sending a message starts a new session.",
   sessionInUse: "This conversation is open in another omp. Quit it there first, then delete it.",
   sessionHeld: "This session is open in another omp. Quit it there, then send again.",
+  sessionLeaseUnknown: "The session lease state is unknown. Try again later.",
   modelUnavailable: "The model used by this session isn't available.",
   localHandoffUnsupported: "Local handoff requires omp 19.5.0 or newer.",
   localHandoffNoTask: "No recorded task to hand off.",

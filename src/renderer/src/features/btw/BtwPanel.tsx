@@ -1,20 +1,19 @@
-// 旁路提问面板（/btw）：停在输入框上方，回答流式显示在这里，不进主对话流。主轮在跑时也能问（实测）；
-// omp 同一时刻只许一条旁路提问在跑，所以提问中输入框换成"取消提问"。Esc：提问中取消，否则关闭面板。
-// 记录在 store/btw-store.ts（主进程事件的投影），界面状态在 btw-ui-store.ts。
+// 旁路提问面板（/btw）：路线 B 下只保留磁盘 btw-history 的历史话题列表与发起新话题入口；
+// 回答与追问直接在过程区的 omp 原生 aside 卡（omp.btw.aside）上显示和操作（点 Follow up 切到 omp.editor.btw）。
+// 记录在 store/btw-store.ts（主进程读磁盘后的快照/事件），界面状态在 btw-ui-store.ts。
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { btwTurns, isBtwRunning, latestTurn, type BtwHistoryTurn } from "../../../../shared/btw.ts";
+import type { BtwHistoryTurn } from "../../../../shared/btw.ts";
 import type { TaskId } from "../../../../shared/ipc.ts";
 import { useT } from "../../i18n/use-t.ts";
-import { ArrowUp, Close, Plus } from "../../icons.tsx";
+import { ArrowUp, Close } from "../../icons.tsx";
 import { Markdown } from "../../markdown/index.ts";
 import { useBtwRecords } from "../../store/index.ts";
-import { Badge, Button, IconButton, Tabs } from "../../ui/controls.tsx";
+import { IconButton, Tabs } from "../../ui/controls.tsx";
 import { reportError } from "../../ui/errors.ts";
 import { Reveal } from "../../ui/Reveal.tsx";
-import { CopyGlyph, useCopy } from "../../ui/CopyGlyph.tsx";
-import { askBtwQuestion, cancelBtwQuestion } from "./btw-actions.ts";
+import { askBtwQuestion } from "./btw-actions.ts";
 import { closeBtw, selectBtwTopic, useBtwUi } from "./btw-ui-store.ts";
-import { activeTopic, canAsk, NEW_TOPIC, topicLabel } from "./btw-view.ts";
+import { activeTopic, canAsk, topicLabel } from "./btw-view.ts";
 import "./btw.css";
 
 const STICK_SLACK_PX = 24;
@@ -46,11 +45,9 @@ function BtwPanelBody({ taskId, open }: { taskId: TaskId; open: boolean }) {
   const bodyRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLElement>(null);
   const stuck = useRef(true);
-  const answerCopy = useCopy();
 
   const topic = activeTopic(records, ui.selection);
-  const running = isBtwRunning(records);
-  const latest = topic === null ? null : latestTurn(topic);
+  const latest = topic === null ? null : (topic.followUps?.at(-1) ?? topic);
   const lastAnswer = latest?.answer.length ?? 0;
   const hasTopics = records.length > 1;
   const hasBody = topic !== null;
@@ -102,7 +99,7 @@ function BtwPanelBody({ taskId, open }: { taskId: TaskId; open: boolean }) {
     const question = text.trim();
     if (!canAsk(records, question) || sending) return;
     setSending(true);
-    askBtwQuestion(taskId, question, topic?.id).then(
+    askBtwQuestion(taskId, question).then(
       () => {
         setText("");
         setSending(false);
@@ -119,8 +116,7 @@ function BtwPanelBody({ taskId, open }: { taskId: TaskId; open: boolean }) {
     if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
     event.preventDefault();
     event.stopPropagation();
-    if (running) void cancelBtwQuestion(taskId, t);
-    else closeBtw(taskId);
+    closeBtw(taskId);
   };
 
   return (
@@ -129,11 +125,6 @@ function BtwPanelBody({ taskId, open }: { taskId: TaskId; open: boolean }) {
         <span className="btw-title" title={t("btw.slashDesc")}>
           {t("btw.title")}
         </span>
-        {running && (
-          <Badge tone="accent" dot testId="btw-running">
-            {t("btw.status.running")}
-          </Badge>
-        )}
         {hasTopics && (
           <div className="btw-topics ui-scroll-fade-x">
             <Tabs
@@ -147,27 +138,6 @@ function BtwPanelBody({ taskId, open }: { taskId: TaskId; open: boolean }) {
           </div>
         )}
         <span className="btw-spacer" />
-        {latest !== null && latest.answer !== "" && (
-          <IconButton
-            label={t("btw.copyAnswer")}
-            testId="btw-copy-answer"
-            onClick={() => answerCopy.copy(latest.answer)}
-          >
-            <CopyGlyph copied={answerCopy.copied} size={14} />
-          </IconButton>
-        )}
-        {topic !== null && (
-          <IconButton
-            label={t("btw.newTopic")}
-            testId="btw-new-topic"
-            onClick={() => {
-              selectBtwTopic(taskId, NEW_TOPIC);
-              inputRef.current?.focus();
-            }}
-          >
-            <Plus size={14} />
-          </IconButton>
-        )}
         <IconButton label={t("btw.close")} testId="btw-close" onClick={() => closeBtw(taskId)}>
           <Close size={14} />
         </IconButton>
@@ -182,7 +152,7 @@ function BtwPanelBody({ taskId, open }: { taskId: TaskId; open: boolean }) {
             stuck.current = body.scrollHeight - body.scrollTop - body.clientHeight < STICK_SLACK_PX;
           }}
         >
-          {btwTurns(topic).map((turn, index) => (
+          {[topic, ...(topic.followUps ?? [])].map((turn, index) => (
             <TurnView key={`${topic.id}:${index}`} turn={turn} />
           ))}
         </div>
@@ -201,7 +171,7 @@ function BtwPanelBody({ taskId, open }: { taskId: TaskId; open: boolean }) {
             className="btw-input"
             data-testid="btw-input"
             value={text}
-            placeholder={topic === null ? t("btw.placeholder") : t("btw.placeholderFollowUp")}
+            placeholder={t("btw.placeholder")}
             aria-label={t("btw.title")}
             onChange={(event) => setText(event.target.value)}
             onKeyDown={(event) => {
@@ -209,24 +179,17 @@ function BtwPanelBody({ taskId, open }: { taskId: TaskId; open: boolean }) {
               if (event.key === "Enter" && event.nativeEvent.isComposing) event.preventDefault();
             }}
           />
-          {!running && (
-            <button
-              type="submit"
-              className="btw-send"
-              data-testid="btw-send"
-              disabled={sending || !canAsk(records, text)}
-              aria-label={t("btw.send")}
-              title={t("btw.send")}
-            >
-              <ArrowUp size={15} />
-            </button>
-          )}
+          <button
+            type="submit"
+            className="btw-send"
+            data-testid="btw-send"
+            disabled={sending || !canAsk(records, text)}
+            aria-label={t("btw.send")}
+            title={t("btw.send")}
+          >
+            <ArrowUp size={15} />
+          </button>
         </div>
-        {running && (
-          <Button size="sm" variant="danger" testId="btw-cancel" onClick={() => void cancelBtwQuestion(taskId, t)}>
-            {t("btw.cancel")}
-          </Button>
-        )}
       </form>
     </section>
   );

@@ -10,6 +10,16 @@ import { leadingSlashName } from "./slash-guard.ts";
 /** `run` / `draft` 的返回值：`"omp"` = studio 不认识这些参数，原样把这条命令发给 omp（输入框已清空，走和别的消息一样的发送路径）。 */
 export type SlashRunResult = "omp" | undefined;
 
+/**
+ * studio 接管命令与 omp 同名命令共享的别名（omp 19.9.2：/model → /models、/plugins → /plugin、/hub → /subagents）。
+ * 命令表条目直接引用这份表；合并、过滤（withStudioSlash）和斜杠菜单按名称+别名去重、搜索。
+ */
+export const STUDIO_COMMAND_ALIASES = {
+  model: ["models", "switch"],
+  plugins: ["plugin"],
+  hub: ["subagents"],
+} as const;
+
 export interface StudioSlashCommand {
   name: string;
   aliases?: readonly string[];

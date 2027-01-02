@@ -53,8 +53,6 @@ const apiKeyLogin: Readonly<Record<string, true>> = Object.fromEntries(
     "wafer-serverless",
     "coreweave",
     "vercel-ai-gateway",
-    "cloudflare-ai-gateway",
-    "cloudflare-workers-ai",
     "litellm",
     "zenmux",
     "opencode-zen",
@@ -73,6 +71,26 @@ const apiKeyLogin: Readonly<Record<string, true>> = Object.fromEntries(
     "singularityapi-dev",
     "singularityapi-tech",
     "coralbricks",
+    "coralbricks-subscription",
+    "google",
+    "arkanecloud",
+    "bifrost",
+    "chutes",
+    "inception",
+    "liquid",
+    "lm-studio",
+    "modal",
+    "modular",
+    "nace",
+    "neuralwatt",
+    "refuseless",
+    "sarvam",
+    "scaleway",
+    "stepfun-cn",
+    "stepfun-plan",
+    "stepfun-plan-cn",
+    "subq",
+    "verda",
   ].map((id) => [id, true]),
 );
 
@@ -88,9 +106,9 @@ const terminalLogin: Readonly<Record<string, true>> = Object.fromEntries(
     "alibaba-token-plan",
     "perplexity",
     "snowflake",
-    "lm-studio",
     "kiro",
     "antigravity-cli",
+    "otari",
   ].map((id) => [id, true]),
 );
 
@@ -98,4 +116,13 @@ export function loginKind(providerId: string): LoginKind {
   if (Object.hasOwn(apiKeyLogin, providerId)) return "api-key";
   if (Object.hasOwn(terminalLogin, providerId)) return "terminal";
   return "oauth";
+}
+
+/**
+ * 设置页卡片上的 provider 显示名：卡片只写主名称，去掉括号里的补充（"Anthropic (Claude Pro/Max)" → "Anthropic"）。
+ * 插件注册的 kiro-account 与 omp 原生 kiro 同名，卡片上加非括号后缀区分（选择对话框仍写全名）。
+ */
+export function providerCardDisplayName(providerId: string, rawName: string): string {
+  const base = rawName.replace(/\s*[(（][^)）]*[)）]/g, "").trim() || rawName;
+  return providerId === "kiro-account" ? `${base} · Studio 账号插件` : base;
 }

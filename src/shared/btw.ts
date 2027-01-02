@@ -23,11 +23,6 @@ export function latestTurn(record: BtwHistoryRecord): BtwHistoryTurn {
   return record.followUps?.at(-1) ?? record;
 }
 
-/** 话题里的所有问答，按提问顺序。 */
-export function btwTurns(record: BtwHistoryRecord): BtwHistoryTurn[] {
-  return [record, ...(record.followUps ?? [])];
-}
-
 /** omp 同一时刻只许一条旁路提问在跑（实测：再问会被拒绝，追问也一样）。 */
 export function isBtwRunning(records: readonly BtwHistoryRecord[]): boolean {
   return records.some((record) => latestTurn(record).status === "running");

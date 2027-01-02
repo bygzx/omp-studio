@@ -2,6 +2,7 @@
 // 缓存命中率（没有缓存数据时不显示）、AI credits（会话文件里有 aiu 才显示）和费用。
 // 数据由主进程读会话文件得到（getSessionModelUsage），范围和 omp 的会话统计一致；压缩过时底部另给整个会话（含压缩前）的合计。
 // 缺失计量的提示：unknownCalls/aiuMissing 让 AI credits 显示为下限（末尾 +），tokensMissing 明确提示 token 和美元可能少算。
+// cacheReadMissing（provider 没上报缓存读取）：全部缺失时缓存读取和命中率显示 —（不是实测 0），部分缺失时命中率标 ≥ 并在悬停说明是下限。
 // 浮层打开时读一次；打开期间一轮结束（updatedAt 变了）再读。还没有回复（会话文件里没有模型记录）时没有左栏，浮层保持单栏。
 import { useEffect, useState } from "react";
 import type { ModelKey, SessionModelUsage, TaskState } from "../../../../shared/ipc.ts";
@@ -90,6 +91,8 @@ export function ModelBreakdown({ task, load }: { task: TaskState; load: ModelUsa
   const tokensMissingCalls = load.kind === "ready" ? (load.data.tokensMissingCalls ?? 0) : 0;
   const wholeTokensMissingCalls =
     load.kind === "ready" && load.data.whole !== null ? (load.data.whole.tokensMissingCalls ?? 0) : 0;
+  const cacheReadMissingCalls = load.kind === "ready" ? (load.data.cacheReadMissingCalls ?? 0) : 0;
+  const cacheReadAllMissing = load.kind === "ready" && load.data.cacheReadMissing === true;
   const nameOf = (provider: string, modelId: string) =>
     task.model?.key.provider === provider && task.model.key.modelId === modelId ? task.model.name : modelId;
   return (
@@ -123,6 +126,13 @@ export function ModelBreakdown({ task, load }: { task: TaskState; load: ModelUsa
           {t("usage.session.tokensMissing", { count: tokensMissingCalls })}
         </p>
       )}
+      {load.kind === "ready" && cacheReadMissingCalls > 0 && (
+        <p className="ctx-note" data-testid="model-usage-cache-read-missing">
+          {cacheReadAllMissing
+            ? "Cache reads not reported by provider"
+            : `${cacheReadMissingCalls} calls did not report cache reads; cache hit rates are lower bounds`}
+        </p>
+      )}
       {load.kind === "error" && (
         <p className="ctx-note" role="alert">
           {t("composer.breakdown.failed", { message: describeError(t, load.error) })}
@@ -130,7 +140,15 @@ export function ModelBreakdown({ task, load }: { task: TaskState; load: ModelUsa
       )}
       {load.kind === "ready" &&
         load.data.models.map((row) => {
-          const hitRate = cacheHitRate(row);
+          const missingCalls = row.cacheReadMissingCalls ?? 0;
+          const allMissing = row.cacheReadMissing === true || (row.requests > 0 && missingCalls >= row.requests);
+          const partialMissing = !allMissing && (row.cacheReadPartial === true || missingCalls > 0);
+          const hitRate = allMissing ? null : cacheHitRate(row);
+          const missingTip = allMissing
+            ? "Cache read not reported by provider"
+            : partialMissing
+              ? `${missingCalls} call${missingCalls === 1 ? "" : "s"} did not report cache reads; cache hit rate is a lower bound`
+              : undefined;
           return (
             <section key={`${row.provider}/${row.modelId}`} className="mb-model" data-testid="model-usage">
               <div className="mb-model-head">
@@ -150,17 +168,34 @@ export function ModelBreakdown({ task, load }: { task: TaskState; load: ModelUsa
                 </div>
                 <div>
                   <dt>{t("composer.usage.cache")}</dt>
-                  <dd className="ctx-num">{formatCount(row.cacheRead)}</dd>
+                  <dd
+                    className="ctx-num"
+                    data-missing={allMissing || undefined}
+                    data-partial={partialMissing || undefined}
+                    title={missingTip}
+                  >
+                    {allMissing ? "—" : formatCount(row.cacheRead)}
+                  </dd>
                 </div>
                 <div>
                   <dt>{t("composer.usage.cacheWrite")}</dt>
                   <dd className="ctx-num">{formatCount(row.cacheWrite)}</dd>
                 </div>
-                {hitRate !== null && (
+                {(allMissing || partialMissing || hitRate !== null) && (
                   <div>
                     <dt>{t("composer.usage.cacheHit")}</dt>
-                    <dd className="ctx-num" data-testid="model-usage-cache-hit">
-                      {formatPercent(hitRate * 100)}%
+                    <dd
+                      className="ctx-num"
+                      data-testid="model-usage-cache-hit"
+                      data-missing={allMissing || undefined}
+                      data-partial={partialMissing || undefined}
+                      title={missingTip}
+                    >
+                      {allMissing || (partialMissing && hitRate === null)
+                        ? "—"
+                        : hitRate !== null
+                          ? `${partialMissing ? "≥" : ""}${formatPercent(hitRate * 100)}%`
+                          : null}
                     </dd>
                   </div>
                 )}
@@ -201,6 +236,13 @@ export function ModelBreakdown({ task, load }: { task: TaskState; load: ModelUsa
           {wholeTokensMissingCalls > 0 && (
             <p className="ctx-note" data-testid="model-usage-whole-tokens-missing">
               {t("usage.session.tokensMissing", { count: wholeTokensMissingCalls })}
+            </p>
+          )}
+          {(load.data.whole.cacheReadMissingCalls ?? 0) > 0 && (
+            <p className="ctx-note" data-testid="model-usage-whole-cache-read-missing">
+              {load.data.whole.cacheReadMissing === true
+                ? "Cache reads not reported by provider (including before compaction)"
+                : `${load.data.whole.cacheReadMissingCalls} calls did not report cache reads (including before compaction); cache hit rates are lower bounds`}
             </p>
           )}
         </>

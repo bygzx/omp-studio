@@ -12,7 +12,7 @@ export const approval = {
   "desc.yolo": "读取、写入和执行命令都不询问；Subagent 也一样",
   sourceProject: "项目配置",
   sourceGlobal: "全局配置",
-  projectLocked: "由项目配置决定（.omp/config.yml）",
+  projectLocked: "由项目配置决定",
   forget: "清除已记住的批准",
   "desc.forget": "所有会话都生效",
   forgetUnavailable: "发出第一条消息后可用",

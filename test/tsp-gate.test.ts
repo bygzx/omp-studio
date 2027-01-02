@@ -291,6 +291,40 @@ describe("hub-steer.jsonl（omp 18.12.5）：Agent Hub 是 layer 里的 picker�
   });
 });
 
+describe("btw-19-9.jsonl：点击 aside 卡 btw-reply 后 composer 变 omp.editor.btw，仍是 ready（非 pending）", () => {
+  it("btw-reply 前是 omp.editor、之后是 omp.editor.btw；两次 findMessageTarget 都是同一个编辑器节点", () => {
+    const doc = createDocument();
+    const targets: TspMessageTarget[] = [];
+    let sawBtwEditor = false;
+    for (const { message } of tspDocMessages(loadTspFixture("btw-19-9"))) {
+      applyMessage(doc, message);
+      targets.push(findMessageTarget(doc));
+      const card = [...doc.surfaces.get("s:1")!.nodes.values()].find((n) => n.id === "dock/composer/composer");
+      if (card !== undefined && nodeRole(card) === "omp.editor.btw") {
+        sawBtwEditor = true;
+        break;
+      }
+    }
+    // 首条 open surface 消息还没有节点，输入框挂载后（首个 ready 起）在 omp.editor 与 omp.editor.btw 下都保持 ready。
+    expect(sawBtwEditor).toBe(true);
+    const readyTargets = targets.slice(targets.findIndex((target) => target.kind === "ready"));
+    expect(readyTargets.length).toBeGreaterThan(2);
+    expect(readyTargets[0]).toEqual({
+      kind: "ready",
+      sf: "s:1",
+      id: "dock/composer/composer/line/input",
+      approval: false,
+    });
+    expect(readyTargets.at(-1)).toEqual({
+      kind: "ready",
+      sf: "s:1",
+      id: "dock/composer/composer/line/input",
+      approval: false,
+    });
+    expect(readyTargets.every((target) => target.kind === "ready")).toBe(true);
+  });
+});
+
 describe("omp 19.9 的 dock 提问卡：findMessageTarget 返回 ask，移除后恢复 ready", () => {
   /** 19.9 形状：main 空；dock 里有 composer（editor sendable）和 omp.dock.dialog 下的 omp.ask.card；可选再放一张 omp.approval。 */
   function dockAskDoc(withApproval = false) {

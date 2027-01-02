@@ -103,7 +103,7 @@ export interface PoolDeps {
    * 会话正被某个 omp 进程占着（`omp session lease`，history/session-lease.ts）：删除会话要起临时 omp 时先问，占着就拒绝；
    * 任务 `--resume` 已有会话文件之前也问（TspRunnerHost.sessionInUse，占着报 session_in_use）。没传时不检查（单元测试）。
    */
-  sessionInUse?(sessionFile: string): Promise<boolean>;
+  sessionInUse?(sessionFile: string): Promise<boolean | "unknown">;
   /** 对账时第二次看会话文件之前的等待；默认等 MISSING_RECHECK_MS。测试注入，在等待里改文件模拟"短暂不在"。 */
   waitBeforeRecheck?(): Promise<void>;
 }
@@ -421,7 +421,9 @@ export class TaskPool {
     const runner = this.#runner(id);
     this.#foreground = id;
     runner.markRead();
-    const retry = runner.status === "error" && runner.state.error?.kind === "session_in_use";
+    const retry =
+      runner.status === "error" &&
+      (runner.state.error?.kind === "session_in_use" || runner.state.error?.kind === "session_lease_unknown");
     if (runner.status === "stopped" || runner.status === "starting" || retry) await runner.start().catch(() => {});
   }
 
@@ -565,7 +567,9 @@ export class TaskPool {
    * 任务表、不推状态和节点树、不开浏览器面板），在里面发 `/delete`，确认文件不在了，关掉进程。
    */
   async #deleteWithTemporaryProcess(file: string, owner: TaskRecord | null, cwd?: string): Promise<void> {
-    if (await this.#deps.sessionInUse?.(file)) throw new Error("the session is open in another omp process");
+    const lease = await this.#deps.sessionInUse?.(file);
+    if (lease === "unknown") throw new Error("the session lease state is unknown; try again later");
+    if (lease) throw new Error("the session is open in another omp process");
     const dir = owner?.cwd ?? cwd ?? null;
     const project = (owner && this.#deps.registry.findProject(owner.projectId)) ??
       (dir !== null ? this.#deps.registry.findProjectByPath(dir) : undefined) ?? {

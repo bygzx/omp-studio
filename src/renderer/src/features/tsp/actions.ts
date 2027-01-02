@@ -3,7 +3,7 @@
 //   其它名字原样发 `action` 事件（{ev:"action", sf, id, act, mods?}）交给 omp。`outside` 见 outside-actions.ts。
 import type { MouseEvent } from "react";
 import { createT } from "../../../../shared/i18n/index.ts";
-import type { DocNode } from "../../../../shared/tsp/document.ts";
+import { findNode, type DocNode } from "../../../../shared/tsp/document.ts";
 import { answerNodeIds } from "../../../../shared/tsp/last-answer.ts";
 import { currentLocale } from "../../store/settings-store.ts";
 import { reportErrorNow } from "../../ui/errors.ts";
@@ -147,6 +147,30 @@ export function showAnswerCopyMenu(
   ]);
 }
 
+/**
+ * 原生旁路卡（`omp.btw.aside*`）的动作目标：菜单挂在 head 上，但 `btw-reply` 等动作只有发给带同名 `actions.click`
+ * 的图标子节点才生效（19.9.2 实测：发在 head 上不触发编辑器切换）。节点自己的 click 就是 act 时原样用它。
+ */
+function actionTarget(act: string, node: DocNode, ctx: Pick<TspContext, "taskId" | "sf">): DocNode {
+  const role = node.p.role;
+  if (typeof role !== "string" || (role !== "omp.btw.aside" && !role.startsWith("omp.btw.aside."))) return node;
+  const own = node.p.actions;
+  if (isRecord(own) && own.click === act) return node;
+  const surface = peekTspDocument(ctx.taskId)?.surfaces.get(ctx.sf);
+  if (!surface) return node;
+  return (
+    findNode(
+      surface,
+      (candidate) => {
+        if (candidate.id === node.id) return false;
+        const actions = candidate.p.actions;
+        return isRecord(actions) && actions.click === act;
+      },
+      node.id,
+    ) ?? node
+  );
+}
+
 /** 执行一个动作名。 */
 export function runAction(act: string, node: DocNode, ctx: TspContext, own?: OwnActions, event?: MouseEvent): void {
   switch (act) {
@@ -181,9 +205,12 @@ export function runAction(act: string, node: DocNode, ctx: TspContext, own?: Own
         openAgentsPanel(ctx.taskId);
         return;
       }
+      const target = actionTarget(act, node, ctx);
       const mods = modifiers(event);
       ctx.send(
-        mods ? { ev: "action", sf: ctx.sf, id: node.id, act, mods } : { ev: "action", sf: ctx.sf, id: node.id, act },
+        mods
+          ? { ev: "action", sf: ctx.sf, id: target.id, act, mods }
+          : { ev: "action", sf: ctx.sf, id: target.id, act },
       );
     }
   }

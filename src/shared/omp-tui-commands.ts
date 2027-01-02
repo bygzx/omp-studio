@@ -1,7 +1,11 @@
-// omp 的 TUI 才有的内置斜杠命令：TSP 任务跑的是交互式 omp，这些命令能用；但 `get_available_commands`（rpc-ui 的列表，
-// 只列有 `handle` 的内置命令）里没有它们。斜杠菜单要把它们合并进去，发送守卫也不能把它们当成"未知命令"拦下。
-// 来源：omp 19.8.0 源码 `packages/coding-agent/src/slash-commands/builtin-*.ts` 里只有 `handleTui`、没有 `handle` 的条目
-// （2026-12-18 整理）；omp 升级后新增或改名的 TUI 命令要重新对一遍这张表。名称、别名、参数提示、说明照 omp 原文。
+// omp 的 TUI 内置斜杠命令兼容表：TSP 任务跑的是交互式 omp，这些命令在终端版能用；但 `get_available_commands`（rpc-ui 的列表，
+// 只列有 `handle` 的内置命令）里没有 TUI-only 的条目。斜杠菜单要把它们合并进去，发送守卫也不能把它们当成"未知命令"拦下。
+// 表里保留两类条目（都不删，低版本兼容有用）：
+// - 当前版本只有 `handleTui`、没有 `handle` 的命令；
+// - 当前版本已有 `handle`、但旧版本只有 `handleTui` 的命令（如 plan / goal / guided-goal / loop 等）：旧版 rpc-ui 列表里没有它们，
+//   保留用于低版本兼容。运行时 `mergeTuiCommands` 按名称和别名（不分大小写）与 omp 列表去重，当前版本不会重复出现。
+// 来源：omp 19.9.2 源码 `packages/coding-agent/src/slash-commands/builtin-*.ts`（2027-01-02 核对）；名称、别名、参数提示、说明照 omp 原文。
+// omp 升级后新增或改名的 TUI 命令要重新对一遍这张表。
 // studio 自己接管的命令（`studio-slash-table.ts`）在合并时由 `withStudioSlash` 去重，不用在这里排除。
 import type { AvailableSlashCommand } from "./omp-wire/rpc-wire.generated.ts";
 
@@ -25,7 +29,7 @@ export const OMP_TUI_ONLY_COMMANDS: readonly AvailableSlashCommand[] = [
   tui("leave", "Leave the collab session"),
   tui("copy", "Pick text or code from the conversation to copy"),
   tui("open", "Open the last link from the conversation in your browser (or pick one with /copy)"),
-  tui("live", "Start Codex-backed realtime voice mode"),
+  tui("live", "Start realtime voice mode (Codex or Stencil Cloud)"),
   tui("record", "Start or stop recording this screen to a replayable file (omp play)"),
   tui("pause", "Freeze all agents (main, subagents, advisor) until resumed"),
   tui("quit", "Quit the application", undefined, ["q"]),

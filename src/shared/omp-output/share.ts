@@ -2,10 +2,10 @@
 //   成功：退出码 0，标准输出一行 `Share URL: <serverUrl>/<id>#<key>`；
 //   失败：退出码 1，标准输出为空，标准错误是 Bun 的源码片段加堆栈，其中一行 `error: Share upload to <url> failed: <原因>`。
 // omp 文档（session-operations-export-share-fork-resume.md "Share"）说 UI 还会报告 gist 链接和截断说明；gist 那种输出**没有实测**，
-// 所以：`Gist URL:` 行按标签认，认不出时 url 为 null、界面显示 omp 原文，不猜。
+// 所以：`Gist:` / `Gist URL:` 行按标签认，认不出时 url 为 null、界面显示 omp 原文，不猜。
 import type { ShareResult } from "../ipc.ts";
 
-const URL_LINE = /^\s*(share url|gist url)\s*:\s*(\S+)\s*$/i;
+const URL_LINE = /^\s*(share url|gist(?: url)?)\s*:\s*(\S+)\s*$/i;
 const HTTP_URL = /^https?:\/\/\S+$/i;
 
 /** 只接受 http(s) 链接：这个值会交给 shell.openExternal。 */

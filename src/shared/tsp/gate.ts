@@ -13,7 +13,7 @@
 //   Hub 里 `activate` 一个子代理进入聚焦模式后，同一个编辑器的 `send` 就是 steer 那个子代理（实测），所以聚焦模式照常能发。
 // role 和 action 名是 omp 自己的，不在 TSP 规范里：omp 改名这条规则就失效，所以判断集中在这里。
 import { isRecord } from "../type-guards.ts";
-import { COMPOSER_ROLE } from "./composer-state.ts";
+import { isComposerEditorRole } from "./composer-state.ts";
 import {
   findNode,
   liveSurfaces,
@@ -136,7 +136,7 @@ export function findMessageTarget(doc: TspDocument): TspMessageTarget {
   if (ask !== null && !ask.approval) return { kind: "ask" };
   for (const surface of liveSurfaces(doc)) {
     if (!surface.nodes.has("dock")) continue;
-    const card = findNode(surface, (node) => nodeRole(node) === COMPOSER_ROLE, "dock");
+    const card = findNode(surface, (node) => isComposerEditorRole(nodeRole(node)), "dock");
     if (!card) continue;
     const editor = findNode(surface, (node) => node.k === "editor" && node.p.sendable === true, card.id);
     if (editor) return { kind: "ready", sf: surface.id, id: editor.id, approval: ask !== null };

@@ -15,11 +15,13 @@ const taskErrorKinds: Record<TaskError["kind"], Parameters<TFunction>[0]> = {
   worktree_missing: "error.worktreeMissing",
   session_missing: "error.sessionMissing",
   session_in_use: "error.sessionHeld",
+  session_lease_unknown: "error.sessionLeaseUnknown",
 };
 
 /** 主进程里可预期错误的措辞 → 文案。主进程改了措辞只会退化成通用句，不会显示错的内容。 */
 const knownMessages: [RegExp, Parameters<TFunction>[0]][] = [
   [/the session is busy|session_busy/i, "error.sessionBusy"],
+  [/lease (?:state|status) (?:is )?unknown/i, "error.sessionLeaseUnknown"],
   [/the session is open in another omp process/i, "error.sessionInUse"],
   [/the task's session is held by another omp process/i, "error.sessionHeld"],
   [/composer_unavailable/i, "error.composerUnavailable"],

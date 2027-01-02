@@ -21,7 +21,6 @@
 // role、动作名、状态词都是 omp 自己的、不在 TSP 规范里：omp 改名这里就失效，所以判断全部集中在这个文件（gate.ts 同理）。
 import type { BtwHistoryRecord, BtwHistoryTurn, BtwStatus } from "../omp-wire/rpc-wire.generated.ts";
 import { isRecord } from "../type-guards.ts";
-import { applyBtwEvent, latestTurn, type BtwUiEvent } from "../btw.ts";
 import {
   liveSurfaces,
   nodeRole,
@@ -33,6 +32,9 @@ import {
 } from "./document.ts";
 
 const BTW_OVERLAY_ROLE = "omp.overlay.btwHistory";
+/** omp 19.8.15 起 `/btw` 与 mid-turn aside 统一的原生卡根 role（子节点是 `omp.btw.aside.*`）。 */
+export const BTW_ASIDE_ROLE = "omp.btw.aside";
+const ASIDE_ROLE_PREFIX = "omp.btw.aside.";
 /** 展开的便签根节点的 role（被点成输入框目标时是 `.active`）。 */
 export const BTW_NOTE_ROLES = ["omp.btw.note", "omp.btw.note.active"] as const;
 const NOTE_ROLES: ReadonlySet<string> = new Set(BTW_NOTE_ROLES);
@@ -58,19 +60,20 @@ const BUTTON_ROLE = "omp.btn";
 export type BtwAct = "stop" | "close" | "follow-up" | "send" | "discard";
 const ACTS: ReadonlySet<string> = new Set<BtwAct>(["stop", "close", "follow-up", "send", "discard"]);
 
-/** 弹窗的话题 id 没法从节点里读到（只有一个话题）、磁盘上的记录也还没落下来时，镜像里的临时 id。 */
+/** 磁盘记录还没落下来时 TspBtw 用的临时话题 id 前缀。 */
 export const PROVISIONAL_BTW_PREFIX = "live:";
-/** 临时 id 和磁盘记录对上时，允许的时钟误差（同一台机器，只是保守）。 */
-const CLOCK_SKEW_MS = 10_000;
 
-export function isProvisionalBtwId(id: string): boolean {
-  return id.startsWith(PROVISIONAL_BTW_PREFIX);
-}
-
-/** 渲染进程：这个节点是 omp 的旁路提问弹窗或便签（含收起的一行），studio 的面板已经显示了它，不画。 */
-export function isBtwHiddenNode(node: { readonly p: Readonly<Record<string, unknown>> }): boolean {
+/** 这个节点属于 omp 的旁路提问界面（旧弹窗、旧便签含收起的一行、19.9 的原生 aside 卡及其子节点）。 */
+export function isBtwNode(node: { readonly p: Readonly<Record<string, unknown>> }): boolean {
   const role = node.p["role"];
-  return role === BTW_OVERLAY_ROLE || role === FOLDED_NOTE_ROLE || (typeof role === "string" && NOTE_ROLES.has(role));
+  if (typeof role !== "string") return false;
+  return (
+    role === BTW_OVERLAY_ROLE ||
+    role === FOLDED_NOTE_ROLE ||
+    NOTE_ROLES.has(role) ||
+    role === BTW_ASIDE_ROLE ||
+    role.startsWith(ASIDE_ROLE_PREFIX)
+  );
 }
 
 // ───────── 读弹窗 ─────────
@@ -260,8 +263,7 @@ function readNoteTurn(surface: DocSurface, turn: DocNode, question: string, stat
 }
 
 /**
- * main 里展开的旁路提问便签，按文档顺序。状态词只有最新一问的；更早的一问失败的有 `omp.btw.error`，其余按 complete 算
- * （镜像里已有的状态由 viewToRecord 保留）。
+ * main 里展开的旁路提问便签，按文档顺序。状态词只有最新一问的；更早的一问失败的有 `omp.btw.error`，其余按 complete 算。
  */
 export function findBtwNotes(doc: TspDocument): BtwNote[] {
   const notes: BtwNote[] = [];
@@ -305,25 +307,6 @@ export function btwButtonEvent(view: BtwView, act: BtwAct): ButtonEvent | null {
   return id === undefined ? null : { ev: "action", sf: view.sf, id, act };
 }
 
-/** 历史列表里选中一个话题。 */
-export function btwSelectEvent(
-  view: BtwView,
-  recordId: string,
-): { ev: "select"; sf: string; id: string; item: string } | null {
-  const item = view.list?.items.find((candidate) => candidate.recordId === recordId);
-  return view.list && item ? { ev: "select", sf: view.sf, id: view.list.id, item: item.nodeId } : null;
-}
-
-/** 往追问输入框填字（输入框是空的：`edit` 把 [0,0) 换成文字）。 */
-export function btwFillEvent(
-  view: BtwView,
-  text: string,
-): { ev: "edit"; sf: string; id: string; from: 0; to: 0; text: string; cursor: number; len: 0 } | null {
-  return view.composer
-    ? { ev: "edit", sf: view.sf, id: view.composer.id, from: 0, to: 0, text, cursor: text.length, len: 0 }
-    : null;
-}
-
 /** 规整问题文字，用来对"弹窗里的问题"和"我们发出的问题"（omp 会去掉首尾空白）。 */
 export function normalizeBtwQuestion(text: string): string {
   return text.trim().replace(/\s+/g, " ");
@@ -333,42 +316,6 @@ export function normalizeBtwQuestion(text: string): string {
 
 /** 弹窗或便签里的一个话题（便签没有 list）。 */
 export type BtwTopicView = { readonly turns: readonly BtwViewTurn[]; readonly list?: BtwViewList | null };
-
-function turnOf(view: BtwViewTurn, base: BtwHistoryTurn | undefined, now: number, last: boolean): BtwHistoryTurn {
-  // 便签只画最新一问的状态词：更早的一问以镜像里已经收尾的状态为准（比如被取消的那一问）。
-  const status =
-    !last && base !== undefined && base.question === view.question && base.status !== "running"
-      ? base.status
-      : view.status;
-  const same =
-    base !== undefined &&
-    base.question === view.question &&
-    base.answer === view.answer &&
-    base.status === status &&
-    base.error === view.error;
-  return {
-    question: view.question,
-    answer: view.answer,
-    status,
-    createdAt: base?.createdAt ?? now,
-    updatedAt: same ? base.updatedAt : now,
-    ...(view.error !== undefined ? { error: view.error } : {}),
-  };
-}
-
-/** 弹窗或便签里的这个话题 → BtwHistoryRecord；`base` 是镜像里已有的同 id 记录（保留创建时间、leafId）。 */
-export function viewToRecord(
-  view: BtwTopicView,
-  id: string,
-  base: BtwHistoryRecord | undefined,
-  now: number,
-): BtwHistoryRecord | null {
-  const [first, ...rest] = view.turns;
-  if (!first) return null;
-  const head = turnOf(first, base, now, rest.length === 0);
-  const followUps = rest.map((turn, index) => turnOf(turn, base?.followUps?.[index], now, index === rest.length - 1));
-  return { id, leafId: base?.leafId ?? null, ...head, ...(followUps.length > 0 ? { followUps } : {}) };
-}
 
 /** 弹窗里的话题对应镜像里的哪条：list 选中项的 id；只有一个话题（没有 list）或便签时按第一问的文字找，最新的优先。 */
 export function resolveViewRecordId(view: BtwTopicView, records: readonly BtwHistoryRecord[]): string | null {
@@ -382,33 +329,6 @@ export function resolveViewRecordId(view: BtwTopicView, records: readonly BtwHis
     if (best === null || record.createdAt > best.createdAt) best = record;
   }
   return best?.id ?? null;
-}
-
-/**
- * 镜像从 prev 变成 next 要发给渲染进程的事件：只是最新一问的答案在末尾追加 → `delta`（和 rpc 的 btw_delta 一样），其余一律整条 `record`。
- * prev 为 undefined = 新记录。
- */
-export function btwEventsFor(prev: BtwHistoryRecord | undefined, next: BtwHistoryRecord): BtwUiEvent[] {
-  if (prev === undefined) return [{ type: "record", record: next }];
-  if (JSON.stringify(prev) === JSON.stringify(next)) return [];
-  const before = latestTurn(prev);
-  const after = latestTurn(next);
-  if (after.answer.length > before.answer.length && after.answer.startsWith(before.answer)) {
-    const delta: BtwUiEvent = { type: "delta", recordId: next.id, delta: after.answer.slice(before.answer.length) };
-    const projected = applyBtwEvent([prev], delta)[0];
-    // 只有答案在变才发 delta（渲染进程的投影不带 updatedAt，所以比较时不算它）。
-    if (projected && JSON.stringify(withoutUpdatedAt(projected)) === JSON.stringify(withoutUpdatedAt(next)))
-      return [delta];
-  }
-  return [{ type: "record", record: next }];
-}
-
-function withoutUpdatedAt(record: BtwHistoryRecord): BtwHistoryRecord {
-  return {
-    ...record,
-    updatedAt: 0,
-    ...(record.followUps ? { followUps: record.followUps.map((turn) => ({ ...turn, updatedAt: 0 })) } : {}),
-  };
 }
 
 // ───────── 磁盘上的历史（会话旁边的 btw-history/） ─────────
@@ -463,77 +383,4 @@ export function parseBtwEntry(text: string): BtwHistoryRecord | null {
     ...head,
     ...(followUps.length > 0 ? { followUps } : {}),
   };
-}
-
-/** 磁盘上最新一问还是 running 的：写它的进程已经不在（omp 读历史时也这么标）→ interrupted。 */
-function interruptedOnDisk(record: BtwHistoryRecord): BtwHistoryRecord {
-  const mark = <T extends BtwHistoryTurn>(turn: T): T =>
-    turn.status === "running" ? { ...turn, status: "interrupted" as const } : turn;
-  const followUps = record.followUps;
-  if (followUps && followUps.length > 0)
-    return {
-      ...record,
-      followUps: followUps.map((turn, index) => (index === followUps.length - 1 ? mark(turn) : turn)),
-    };
-  return mark(record);
-}
-
-export interface BtwMerge {
-  /** 新的镜像，按创建时间从新到旧。 */
-  records: BtwHistoryRecord[];
-  /** 临时 id → 磁盘上的真 id。 */
-  remap: Map<string, string>;
-}
-
-/**
- * 磁盘记录并进镜像：临时 id 的记录按"第一问相同、磁盘记录不早于它"换成磁盘上的 id；同 id 时，镜像里最新一问还在回答中
- * （弹窗是实时的、磁盘上的答案要等收尾才写）以镜像为准，只借磁盘的 createdAt / leafId；其余以磁盘为准；只在镜像里的保留。
- * 磁盘上还是 running、镜像里没有在跑的：写它的进程没了，标成 interrupted。
- */
-export function mergeBtwDisk(mirror: readonly BtwHistoryRecord[], disk: readonly BtwHistoryRecord[]): BtwMerge {
-  const remap = new Map<string, string>();
-  const claimed = new Set<string>();
-  const mirrorIds = new Set(mirror.map((record) => record.id));
-  for (const record of mirror) {
-    if (!isProvisionalBtwId(record.id)) continue;
-    const wanted = normalizeBtwQuestion(record.question);
-    const hit = disk.find(
-      (candidate) =>
-        !mirrorIds.has(candidate.id) &&
-        !claimed.has(candidate.id) &&
-        normalizeBtwQuestion(candidate.question) === wanted &&
-        candidate.createdAt >= record.createdAt - CLOCK_SKEW_MS,
-    );
-    if (hit) {
-      remap.set(record.id, hit.id);
-      claimed.add(hit.id);
-    }
-  }
-  const byId = new Map<string, BtwHistoryRecord>();
-  for (const record of mirror) {
-    const id = remap.get(record.id) ?? record.id;
-    const onDisk = disk.find((candidate) => candidate.id === id);
-    if (!onDisk) {
-      byId.set(id, { ...record, id });
-      continue;
-    }
-    const mirrorTurns = 1 + (record.followUps?.length ?? 0);
-    const diskTurns = 1 + (onDisk.followUps?.length ?? 0);
-    if (diskTurns > mirrorTurns) {
-      // 磁盘上的话题比镜像多一问（终端里的 omp 追问过）：以磁盘为准。
-      byId.set(id, interruptedOnDisk(onDisk));
-    } else if (
-      diskTurns < mirrorTurns ||
-      latestTurn(record).status === "running" ||
-      latestTurn(onDisk).status === "running"
-    ) {
-      // 镜像更新：弹窗是实时的，磁盘上的答案要等收尾才写（回答中、磁盘落后一拍）。只借磁盘的创建时间和 leafId。
-      byId.set(id, { ...record, id, createdAt: onDisk.createdAt, leafId: onDisk.leafId });
-    } else {
-      byId.set(id, onDisk);
-    }
-  }
-  for (const record of disk) if (!byId.has(record.id)) byId.set(record.id, interruptedOnDisk(record));
-  const records = [...byId.values()].sort((a, b) => b.createdAt - a.createdAt);
-  return { records, remap };
 }

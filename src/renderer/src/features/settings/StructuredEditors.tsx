@@ -10,7 +10,7 @@ import { ChevronDown, ChevronRight, Close, Plus } from "../../icons.tsx";
 import { useT } from "../../i18n/use-t.ts";
 import { Button, IconButton, TextField } from "../../ui/controls.tsx";
 import { Select } from "../../ui/Select.tsx";
-import { roleKinds } from "../composer/model-groups.ts";
+import { chatRoles, roleKinds } from "../composer/model-groups.ts";
 import { useModelSources } from "./accounts-store.ts";
 import type { ControlProps } from "./ConfigControls.tsx";
 import { joinRoleValue, splitRoleValue } from "../../../../shared/ui/role-value.ts";
@@ -24,7 +24,7 @@ import {
   withCurrent,
 } from "./role-options.ts";
 
-const suggestedRoles = ["default", "smol", "slow", "plan"];
+const suggestedRoles = chatRoles;
 const noSuggestions: readonly string[] = [];
 
 function AddKey({

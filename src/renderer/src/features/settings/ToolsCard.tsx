@@ -6,28 +6,53 @@
 // 关掉一个工具后它会从 omp 的列表里消失（实测 18.12.5：`bash.enabled=false` 后 `/tools` 里没有 bash），所以这里不自动重读，
 // 格子保留着，开关还能再打开；点标题右侧的 ↻ 才读 omp 现在的列表。
 import { useEffect, useMemo, type ReactNode } from "react";
-import { deviceToolNames, toolConfigKey, toolKind, type ToolEntry } from "../../../../shared/omp-output/tools.ts";
+import {
+  deviceToolNames,
+  toolConfigKey,
+  toolEnumOptions,
+  toolKind,
+  type ToolEntry,
+} from "../../../../shared/omp-output/tools.ts";
 import { errorDetail } from "../../../../shared/ui/errors.ts";
 import { useT } from "../../i18n/use-t.ts";
 import { Restart } from "../../icons.tsx";
 import { useOmpStatus } from "../../store/index.ts";
 import { Badge, IconButton, Notice, SectionHead, Switch } from "../../ui/controls.tsx";
+import { Select } from "../../ui/Select.tsx";
 import { ensureOmpConfigLoaded, saveOmpConfig, useConfigLoad, useOmpConfigValue, useRowState } from "./config-store.ts";
 import { toolsResource } from "./integrations-data.ts";
 import { TitleTip } from "./TitleTip.tsx";
 import { pushToast } from "../dialogs/toast-store.ts";
 
-function ToolCell({ tool, configKey, devices }: { tool: ToolEntry; configKey: string | null; devices: Set<string> }) {
+function ToolCell({
+  tool,
+  configKey,
+  configOptions,
+  devices,
+}: {
+  tool: ToolEntry;
+  configKey: string | null;
+  configOptions: readonly string[] | null;
+  devices: Set<string>;
+}) {
   const t = useT();
   const value = useOmpConfigValue(configKey ?? "");
   const row = useRowState(configKey ?? "");
-  const hasSwitch = configKey !== null && typeof value === "boolean";
+  // enum 设置项（如 find.enabled = auto|on|off）画下拉；boolean 键继续画开关。
+  const selectOptions = configKey === null ? null : toolEnumOptions(configKey, configOptions);
+  const selectChoices =
+    selectOptions === null
+      ? null
+      : typeof value === "string" && value !== "" && !selectOptions.includes(value)
+        ? [...selectOptions, value]
+        : selectOptions;
+  const hasSwitch = configKey !== null && selectOptions === null && typeof value === "boolean";
   const kind = toolKind(tool, devices);
   const testId = `tool-badge-${tool.name}`;
-  // 格尾有开关的格子不画徽标（徽标和开关是同一个状态）；只有没开关的才写状态和原因。
+  // 格尾有开关或下拉的格子不画徽标（控件就是状态）；只有没控件的才写状态和原因。
   let badge: ReactNode = null;
-  if (hasSwitch) {
-    // 开关就是状态
+  if (hasSwitch || selectChoices !== null) {
+    // 开关或枚举就是状态
   } else if (kind === "device") {
     badge = (
       <Badge title={t("integrations.tools.device.tip")} testId={testId}>
@@ -60,7 +85,22 @@ function ToolCell({ tool, configKey, devices }: { tool: ToolEntry; configKey: st
       </span>
       {/* 格尾是开关或状态徽标，同一条右边线（2026-10-29 审计：徽标原来停在空开关位前面，和开关错开 44px） */}
       <span className="st-tool-slot">
-        {hasSwitch ? (
+        {configKey !== null && selectChoices !== null ? (
+          <Select<string>
+            size="sm"
+            mono
+            value={typeof value === "string" ? value : ""}
+            options={selectChoices.map((option) => ({ value: option, label: option }))}
+            disabled={row.phase === "saving"}
+            label={tool.name}
+            onChange={(next) =>
+              void saveOmpConfig(configKey, next).then(
+                (saved) => saved && pushToast({ message: t("settings.cfg.saved"), durationMs: 1500 }),
+              )
+            }
+            testId={`tool-select-${tool.name}`}
+          />
+        ) : hasSwitch ? (
           <Switch
             checked={value}
             disabled={row.phase === "saving"}
@@ -94,6 +134,11 @@ export function ToolsCard() {
   }, [ready]);
 
   const keys = useMemo(() => new Set(configItems?.map((item) => item.key)), [configItems]);
+  // enum 项的 options；没有 options 的 find.enabled 由 toolEnumOptions 回退 auto/on/off。
+  const enumOptionsByKey = useMemo(
+    () => new Map((configItems ?? []).map((item) => [item.key, item.type === "enum" ? item.options : null])),
+    [configItems],
+  );
   const data = load.kind === "ready" ? load.data : "previous" in load ? load.previous : null;
   const devices = useMemo(() => deviceToolNames(data?.tools ?? []), [data]);
 
@@ -121,14 +166,18 @@ export function ToolsCard() {
       {ready && data === null && load.kind !== "error" && <p className="st-muted">{t("integrations.loading")}</p>}
       {data !== null && (
         <div className="st-tools" data-testid="tools-list">
-          {data.tools.map((tool) => (
-            <ToolCell
-              key={tool.name}
-              tool={tool}
-              devices={devices}
-              configKey={tool.state === "device" ? null : toolConfigKey(tool.name, keys)}
-            />
-          ))}
+          {data.tools.map((tool) => {
+            const configKey = tool.state === "device" ? null : toolConfigKey(tool.name, keys);
+            return (
+              <ToolCell
+                key={tool.name}
+                tool={tool}
+                devices={devices}
+                configKey={configKey}
+                configOptions={configKey === null ? null : (enumOptionsByKey.get(configKey) ?? null)}
+              />
+            );
+          })}
         </div>
       )}
       {data !== null && data.unparsed.length > 0 && (

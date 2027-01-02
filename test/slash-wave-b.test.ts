@@ -32,6 +32,13 @@ describe("命令表合并", () => {
   it("omp 列表还没载入（空）时仍是空：守卫放行", () => {
     expect(mergeTuiCommands([])).toEqual([]);
   });
+  it("TUI-only 表保留旧版本兼容命令，/live 描述与 omp 19.9.2 同步", () => {
+    const names = OMP_TUI_ONLY_COMMANDS.map((command) => command.name);
+    for (const name of ["plan", "goal", "guided-goal", "loop"]) expect(names).toContain(name);
+    expect(OMP_TUI_ONLY_COMMANDS.find((command) => command.name === "live")?.description).toBe(
+      "Start realtime voice mode (Codex or Stencil Cloud)",
+    );
+  });
   it("TUI-only 表含 19.8 的 precise / secrets / schedule / local 和同步后的参数提示", () => {
     const byName = new Map(OMP_TUI_ONLY_COMMANDS.map((command) => [command.name, command]));
     expect(byName.get("precise")).toMatchObject({

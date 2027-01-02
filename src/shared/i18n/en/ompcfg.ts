@@ -29,9 +29,18 @@ export const ompcfg = {
   "generate_image.enabled.desc": "Lets the model generate and edit images; pick the model under Model roles → Image",
   "media.enabled.label": "Media",
   "media.enabled.desc":
-    "Enable media in eval: images, speech and transcription, audio, video, 3D meshes, and hosted jobs. Available actions depend on local models and provider logins",
+    "Enable media in eval: images, speech and transcription, audio, video, 3D meshes, and hosted jobs. Available actions depend on local models and provider logins; image, speech and transcription use the models picked under Model roles → Image / Speech / Dictation",
+  "marketplace.autoUpdate.label": "Marketplace auto-update",
+  "marketplace.autoUpdate.desc":
+    "Check for plugin marketplace updates on startup: off never checks, notify only notifies, auto installs automatically (default notify)",
+  "title.icons.label": "Session title icons",
+  "title.icons.desc":
+    "Icon and short code prefixed to generated or /rename titles: nf+emoji, emoji or boring (plain text); default nf+emoji. Studio shows titles as generated, so the emoji and uppercase code prefix stay visible in the sidebar",
   "steeringMode.label": "Steering message delivery",
   "steeringMode.desc": "",
+  "steeringTarget.label": "Where messages sent while running go",
+  "steeringTarget.desc":
+    "steer sends a normal message to the agent (steer or queue); aside opens a side conversation and answers right away in an aside card in the conversation instead of inserting it into the main agent. Default steer; keep it, because with aside normal messages sent from studio during a run become aside cards",
   "followUpMode.label": "Follow-up delivery",
   "followUpMode.desc": "",
   "interruptMode.label": "When steering interrupts tools",
@@ -132,8 +141,31 @@ export const ompcfg = {
   "retry.waitForUsageReset.desc":
     "When the provider says when the quota resets, wait instead of failing right away. Leave off for unattended runs",
 
+  "input.bareExitOnEmptySession.label": "Quit on bare exit words",
+  "input.bareExitOnEmptySession.desc":
+    "On by default; before the first message, sending exactly exit, quit or q (any case) quits omp instead of prompting the model. Turn it off to avoid a stray q quitting the session",
+  "input.continueShortcuts.label": "Continue shortcuts",
+  "input.continueShortcuts.desc":
+    'Array of strings (type a word and press Enter to add), default [".", "c"]; sending exactly one of them resumes or interrupts the turn instead of prompting the model. An empty array sends all of them as normal messages',
+  "input.bareSlashCommands.label": "Bare slash commands",
+  "input.bareSlashCommands.desc":
+    "Off by default; when on, sending a command name without the leading / (e.g. model, compact) runs that slash command instead of prompting the model; once the session has messages, press Enter twice to confirm",
+  "input.confirmInterrupt.label": "Confirm stopping a turn",
+  "input.confirmInterrupt.desc":
+    "Off by default; when on, pressing Escape on a running main-agent turn asks before stopping it (the stop button still stops at once)",
+  "composer.predictions.label": "Composer predictions",
+  "composer.predictions.desc":
+    "On by default; after each completed turn, sends one more billed model request to predict your next message. The ghost text only shows in the terminal composer, not in studio, so leave it off",
+  "composer.predictionAlternatives.label": "Prediction alternatives",
+  "composer.predictionAlternatives.desc":
+    "When on, one request returns up to four candidate predictions (slightly more output tokens); only applies when composer predictions are on",
+  "composer.predictionTimeoutMs.label": "Prediction timeout (ms)",
+  "composer.predictionTimeoutMs.desc":
+    "How long to wait for a prediction before abandoning it; raise it on slow providers. Only applies when composer predictions are on",
+
   "autoResume.label": "Resume the last session automatically",
-  "autoResume.desc": "Only for omp started in a terminal",
+  "autoResume.desc":
+    "Off by default; when on, a new task may automatically resume the most recent session in the current directory, which can mix up parallel conversations",
 
   "prefix.auth": "Auth",
   "prefix.git": "Git",
@@ -252,6 +284,14 @@ export const ompcfg = {
   "opt.unset": "Unset",
   "steeringMode.opt.all": "All at once",
   "steeringMode.opt.one-at-a-time": "One at a time",
+  "steeringTarget.opt.steer": "Steer / queue",
+  "steeringTarget.opt.aside": "Aside",
+  "marketplace.autoUpdate.opt.off": "Never",
+  "marketplace.autoUpdate.opt.notify": "Notify only",
+  "marketplace.autoUpdate.opt.auto": "Auto-update",
+  "title.icons.opt.nf+emoji": "Nerd Font icon + emoji",
+  "title.icons.opt.emoji": "Emoji only",
+  "title.icons.opt.boring": "Plain text",
   "followUpMode.opt.all": "All at once",
   "followUpMode.opt.one-at-a-time": "One at a time",
   "interruptMode.opt.immediate": "Immediately",

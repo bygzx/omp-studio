@@ -86,12 +86,16 @@ class TailBuffer {
 }
 
 /**
- * 结束子进程和它的后代；Windows 上 child.kill() 只杀外壳（cmd/powershell），要按进程树结束。
+ * 结束子进程和它的后代并等信号发完；Windows 上 child.kill() 只杀外壳（cmd/powershell），要按进程树结束。
  * 不先 child.kill()：根进程一死，后代在 POSIX 上被收养、在 Windows 上 taskkill /T 找不到，按父子关系就找不到它们了。
+ * 调用方须 await 后再返回：否则 runCommand 兑现后测试 worker 退出或应用关闭会让还没跑完的 ps/taskkill 被杀掉，留下孤儿进程。
  */
-function killTree(child: ChildProcess): void {
-  if (child.pid === undefined) child.kill();
-  else void killProcessTree(child.pid);
+function killTree(child: ChildProcess): Promise<void> {
+  if (child.pid === undefined) {
+    child.kill();
+    return Promise.resolve();
+  }
+  return killProcessTree(child.pid);
 }
 
 /** 起子进程之前等启动准备（mac / Linux 补登录 shell 的 PATH，platform/spawn-gate.ts）；不传 env 时用等完之后的 process.env。 */
@@ -117,47 +121,74 @@ function spawnCommand(command: string, args: readonly string[], options: RunOpti
   const errTail = new TailBuffer(tail ?? STDERR_CAP);
   let outBytes = 0;
   let settled = false;
-  const finish = (action: () => void) => {
-    if (settled) return;
-    settled = true;
+  let closed = false;
+  let killWaitTimer: NodeJS.Timeout | undefined;
+  const { promise: rootClosed, resolve: markRootClosed } = Promise.withResolvers<void>();
+  const settle = (action: () => void) => {
     clearTimeout(timer);
+    clearTimeout(killWaitTimer);
     options.signal?.removeEventListener("abort", onAbort);
     action();
   };
+  const finish = (action: () => void) => {
+    if (settled) return;
+    settled = true;
+    settle(action);
+  };
+  // 主动杀进程树的结束路径：先同步占位 settled（防止 kill 触发的 close 抢先以非 0 code resolve），
+  // 等 killTree 发出全部终止信号、根子进程 close 回收后再兑现；2 秒兜底仅防极端杀进程失败永不 close 卡死调用方。
+  const finishKillingTree = (action: () => void) => {
+    if (settled) return;
+    settled = true;
+    void killTree(child)
+      .then(() =>
+        closed
+          ? undefined
+          : Promise.race([
+              rootClosed,
+              new Promise<void>((resolve) => {
+                killWaitTimer = setTimeout(resolve, 2_000);
+              }),
+            ]),
+      )
+      .then(() => settle(action));
+  };
   const timer = setTimeout(() => {
-    killTree(child);
-    finish(() => reject(new Error(`${command} timed out`)));
+    finishKillingTree(() => reject(new Error(`${command} timed out`)));
   }, options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   child.stdout.on("data", (chunk: Buffer) => {
+    if (settled) return;
     if (tail !== undefined) {
       outTail.push(chunk);
       return;
     }
     outBytes += chunk.length;
     if (outBytes > maxBuffer) {
-      killTree(child);
-      finish(() => reject(new OutputTooLargeError()));
+      finishKillingTree(() => reject(new OutputTooLargeError()));
       return;
     }
     out.push(chunk);
     options.onStdout?.(chunk);
     if (options.stdoutComplete?.(chunk, () => Buffer.concat(out)) === true) {
-      killTree(child);
-      finish(() => resolve({ code: 0, stdout: Buffer.concat(out), stderr: errTail.toBuffer().toString("utf8") }));
+      // 先快照输出：等待杀进程期间管道里若还有迟到字节也不会混进这次结果。
+      const stdout = Buffer.concat(out);
+      const stderr = errTail.toBuffer().toString("utf8");
+      finishKillingTree(() => resolve({ code: 0, stdout, stderr }));
     }
   });
   child.stderr.on("data", (chunk: Buffer) => errTail.push(chunk));
   child.on("error", (error: NodeJS.ErrnoException) => {
     finish(() => reject(error.code === "ENOENT" ? new CommandNotFoundError(command) : error));
   });
-  // 取消：结束进程树，promise 以 AbortError 拒绝。
+  // 取消：结束进程树，等进程结束后再以 AbortError 拒绝。
   const onAbort = () => {
-    killTree(child);
-    finish(() => reject(new DOMException("aborted", "AbortError")));
+    finishKillingTree(() => reject(new DOMException("aborted", "AbortError")));
   };
   if (options.signal?.aborted) onAbort();
   else options.signal?.addEventListener("abort", onAbort, { once: true });
   child.on("close", (code) => {
+    closed = true;
+    markRootClosed();
     finish(() =>
       resolve({
         code: code ?? -1,

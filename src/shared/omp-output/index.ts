@@ -11,8 +11,8 @@ import { compareVersions } from "../omp-version.ts";
 
 // ───────── 共用校验 ─────────
 
-/** 命令里的名字（MCP 服务器名、预设名等）：字母数字和 `._-`，不含空白和引号，拼进命令行不会被切开。 */
-const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+/** 命令里的名字（MCP 服务器名、预设名等）：字母数字和 `._:-`，不含空白和引号，拼进命令行不会被切开。 */
+const NAME = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
 /** 已有预设的引用名（switch / delete）：omp 把参数按空白切开再用单个空格拼回，所以只能含"单个空格隔开的词"（实测 18.12.5：`my preset` 能切换，`a  b` 报 Preset not found: a b）。 */
 // eslint-disable-next-line no-control-regex
 const PRESET_REF = /^[^\s\u0000-\u001f\u007f]+(?: [^\s\u0000-\u001f\u007f]+)*$/;
@@ -113,14 +113,14 @@ const PLUGIN_RELOAD_MODES = ["legacy", "keep"] as const;
 export type PluginReloadMode = (typeof PLUGIN_RELOAD_MODES)[number];
 
 /**
- * omp 19.8.0 起 `/reload-plugins` 被 `/reload keep` 取代；19.7.0 仍用旧命令。版本未知返回 null：
- * 调用方不能猜一条可能被 omp 当成 prompt 发给模型的命令。预发布版按核心版本算（19.8.0-canary 已有新命令）。
+ * omp 19.7.1 起 `/reload-plugins` 被 `/reload keep` 取代；19.7.0 仍用旧命令。版本未知返回 null：
+ * 调用方不能猜一条可能被 omp 当成 prompt 发给模型的命令。预发布版按核心版本算（19.7.1-canary 已有新命令）。
  */
 export function pluginReloadMode(version: string | null | undefined): PluginReloadMode | null {
   if (typeof version !== "string") return null;
   const core = version.trim().split(/[-+]/, 1)[0] ?? "";
   if (!/^\d+\.\d+\.\d+$/.test(core)) return null;
-  return compareVersions(core, "19.8.0") >= 0 ? "keep" : "legacy";
+  return compareVersions(core, "19.7.1") >= 0 ? "keep" : "legacy";
 }
 
 /** 两版插件重载成功的状态 toast 都以 "Reloaded" 开头；别的 toast 不能算成功。 */
@@ -170,7 +170,7 @@ async function runPluginReload<Id extends string>(
   throw new Error(text || "omp did not confirm the plugin reload");
 }
 
-/** 单个任务里重载插件（19.7 `/reload-plugins`，19.8 起 `/reload keep`）；完成返回 done，忙时排队返回 queued。 */
+/** 单个任务里重载插件（19.7.0 `/reload-plugins`，19.7.1 起 `/reload keep`）；完成返回 done，忙时排队返回 queued。 */
 export async function reloadPluginsInTask<Id extends string>(
   host: PluginReloadHost<Id>,
   taskId: Id,
@@ -229,7 +229,7 @@ export type TaskCommand =
   | { kind: "compact" }
   /** `id` 是作业 id（如 `bg_1`）或 "all"。 */
   | { kind: "jobsKill"; id: string }
-  /** 插件重载命令随 omp 版本变：19.7 用 `/reload-plugins`，19.8 起用 `/reload keep`（`pluginReloadMode` 按版本选）。 */
+  /** 插件重载命令随 omp 版本变：19.7.0 用 `/reload-plugins`，19.7.1 起用 `/reload keep`（`pluginReloadMode` 按版本选）。 */
   | { kind: "reloadPlugins"; mode: PluginReloadMode }
   | { kind: "dirs" }
   | { kind: "addDir"; path: string }

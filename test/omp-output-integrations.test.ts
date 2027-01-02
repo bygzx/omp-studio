@@ -10,7 +10,13 @@ import {
   parseMcpTest,
 } from "../src/shared/omp-output/mcp.ts";
 import { parseSshList, sshWriteResult } from "../src/shared/omp-output/ssh.ts";
-import { deviceToolNames, parseTools, toolConfigKey, toolKind } from "../src/shared/omp-output/tools.ts";
+import {
+  deviceToolNames,
+  parseTools,
+  toolConfigKey,
+  toolEnumOptions,
+  toolKind,
+} from "../src/shared/omp-output/tools.ts";
 
 describe("parseMcpList（/mcp list）", () => {
   it("空列表", () => {
@@ -219,12 +225,32 @@ describe("parseTools（/tools）", () => {
     ]);
   });
 
-  it("工具名 → 设置项：snake 和 camel 两种写法都试，快照里没有就没有开关", () => {
-    const keys = new Set(["astEdit.enabled", "web_search.enabled", "lsp.enabled"]);
+  it("工具名 → 设置项：显式别名与 snake/camel 两种写法，快照里没有就没有开关", () => {
+    const keys = new Set([
+      "astEdit.enabled",
+      "web_search.enabled",
+      "lsp.enabled",
+      "security.enabled",
+      "checkpoint.enabled",
+    ]);
     expect(toolConfigKey("ast_edit", keys)).toBe("astEdit.enabled");
     expect(toolConfigKey("web_search", keys)).toBe("web_search.enabled");
     expect(toolConfigKey("lsp", keys)).toBe("lsp.enabled");
+    expect(toolConfigKey("security_scan", keys)).toBe("security.enabled");
+    expect(toolConfigKey("rewind", keys)).toBe("checkpoint.enabled");
+    expect(toolConfigKey("checkpoint", keys)).toBe("checkpoint.enabled");
     expect(toolConfigKey("read", keys)).toBeNull();
+    expect(toolConfigKey("security_scan", new Set(["astEdit.enabled"]))).toBeNull();
+  });
+
+  it("枚举设置项的选项：config meta 的 options 优先，find.enabled 没带 options 时回退 auto/on/off", () => {
+    expect(toolEnumOptions("find.enabled", ["auto", "on", "off"])).toEqual(["auto", "on", "off"]);
+    expect(toolEnumOptions("find.enabled", null)).toEqual(["auto", "on", "off"]);
+    expect(toolEnumOptions("find.enabled", [])).toEqual(["auto", "on", "off"]);
+    expect(toolEnumOptions("find.enabled", ["on", "off"])).toEqual(["on", "off"]);
+    expect(toolEnumOptions("bash.enabled", ["on", "off"])).toEqual(["on", "off"]);
+    expect(toolEnumOptions("bash.enabled", null)).toBeNull();
+    expect(toolEnumOptions(null, ["auto"])).toBeNull();
   });
 });
 

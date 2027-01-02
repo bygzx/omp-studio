@@ -1,8 +1,12 @@
 // TSP 任务的会话命令：切模型 / 思考强度、读上下文报告、斜杠命令（`/compact` `/handoff` `/todo` 模式命令、`/goal`、`/fast` `/slow`）。
 // 都是往 omp 的输入框发命令（或点输入框卡片上的控件）再等 omp 的回应；一律串在任务的界面操作队列里（宿主的 `exclusive`）。
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { parse } from "yaml";
 import type { ContextReport, ModelKey, TaskState, TaskThinkingLevel } from "../../shared/ipc.ts";
 import {
+  findNode,
   liveSurfaces,
   nodeRole,
   plainText,
@@ -25,6 +29,7 @@ import {
 import { compactionMark, compactionOutcome } from "../../shared/tsp/compaction.ts";
 import { localHandoffMark, localHandoffOutcome, localHandoffVersionError } from "../../shared/tsp/local-handoff.ts";
 import { errorLines, newErrorLine, warningLines } from "../../shared/tsp/error-lines.ts";
+import { deriveTodoPhases } from "../../shared/tsp/todos.ts";
 import { ACTION_CONTEXT_REPORT, findContextReport } from "../../shared/tsp/context-report.ts";
 import { deriveTaskStatus } from "../../shared/tsp/task-status.ts";
 import { findMessageTarget } from "../../shared/tsp/gate.ts";
@@ -38,6 +43,7 @@ import {
 } from "../../shared/tsp/composer-facts.ts";
 import type { GoalOp } from "../../shared/omp-wire/rpc-wire.generated.ts";
 import { toTaskThinkingLevel } from "../../shared/ui/new-task-default.ts";
+import { resolveAgentDir } from "../history/session-index.ts";
 import { log } from "../log/log.ts";
 import type { TspSession } from "../tsp/tsp-session.ts";
 import type { TspGoalTracker } from "./tsp-goal.ts";
@@ -57,6 +63,17 @@ const LOCAL_HANDOFF_TIMEOUT_MS = 15_000;
 const DELETE_TIMEOUT_MS = 10_000;
 const DELETE_POLL_MS = 100;
 const QUIET_SETTLED = "quiet-settled";
+/** `/fast` 等输入框状态切换的确认上限（旧版 5s 假超时，收紧到 3s）。 */
+const FAST_TIMEOUT_MS = 3_000;
+/** `/modelpreset` 确认：超时上限、分片等待、配置核对与短 settle。 */
+const PRESET_TIMEOUT_MS = 3_000;
+const PRESET_SLICE_MS = 200;
+const PRESET_CONFIG_FIRST_MS = 400;
+const PRESET_SETTLE_MS = 1_800;
+const PRESET_SLICE_TIMEOUT = "preset-slice-timeout";
+/** `/todo` 没有 HUD 变化时（空待办上的 no-op）的短 settle。 */
+const TODO_SETTLE_MS = 2_000;
+const TODO_SETTLED = "todo-settled";
 /** 思考强度循环的最多步数（omp 最多 8 个级别，转满一圈就不会再有新的）。 */
 const MAX_THINKING_CYCLES = 10;
 /**
@@ -70,6 +87,21 @@ function freshToast(document: TspDocument, before: readonly string[]): string | 
   return statusToastTexts(document).find((toast) => !before.includes(toast) && !AMBIENT_TOAST.test(toast));
 }
 
+/** 回执通道：旧版 toast、omp 19.8+ 的 inline 状态行（info）、omp 19.9+ 的 warning 行。 */
+type ReceiptChannel = "toast" | "info" | "warning";
+interface Receipt {
+  channel: ReceiptChannel;
+  text: string;
+}
+
+function receiptChannel(node: DocNode): ReceiptChannel | null {
+  const role = nodeRole(node) ?? "";
+  if (node.k === "toast" && role.startsWith("omp.toast")) return "toast";
+  if (node.k === "row" && role === "omp.notice.info") return "info";
+  if (node.k === "row" && role === "omp.notice.warning") return "warning";
+  return null;
+}
+
 /** 状态回执节点的文字：旧版 toast 是 `p.text`；omp 19.8 的 `row role=omp.notice.info` 是子 `text` 节点拼起来。 */
 function statusNodeText(surface: DocSurface, node: DocNode): string {
   if (node.k !== "row") return plainText(node);
@@ -81,41 +113,207 @@ function statusNodeText(surface: DocSurface, node: DocNode): string {
 }
 
 /**
- * 发送前文档里的状态回执节点：旧版 `toast role=omp.toast.*` 和 omp 19.8+ 的 `row role=omp.notice.info`
- * （按节点身份比较，连原地改成同一句文字的也能认出来）。
+ * 发送前文档里的状态回执节点：旧版 `toast role=omp.toast.*`、omp 19.8+ 的 `row role=omp.notice.info`
+ * 和 `row role=omp.notice.warning`（按节点身份比较，连原地改成同一句文字的也能认出来）。
  */
 function statusNodes(document: TspDocument): Map<string, DocNode> {
   const nodes = new Map<string, DocNode>();
   for (const surface of liveSurfaces(document)) {
     for (const node of treeNodes(surface)) {
-      const role = nodeRole(node) ?? "";
-      if ((node.k === "toast" && role.startsWith("omp.toast")) || (node.k === "row" && role === "omp.notice.info"))
-        nodes.set(`${surface.id}/${node.id}`, node);
+      if (receiptChannel(node) !== null) nodes.set(`${surface.id}/${node.id}`, node);
     }
   }
   return nodes;
 }
 
-/** 发送后新出现或被改写的状态回执文字列表（文档顺序）；没有为 []。 */
-function freshStatusList(document: TspDocument, before: ReadonlyMap<string, DocNode>): string[] {
-  const list: string[] = [];
+/** 发送后新出现或被改写的状态回执（文档顺序）；无关的 AMBIENT 行过滤掉。 */
+function freshReceipts(document: TspDocument, before: ReadonlyMap<string, DocNode>): Receipt[] {
+  const list: Receipt[] = [];
   for (const surface of liveSurfaces(document)) {
     for (const node of treeNodes(surface)) {
-      const role = nodeRole(node) ?? "";
-      if (!((node.k === "toast" && role.startsWith("omp.toast")) || (node.k === "row" && role === "omp.notice.info")))
-        continue;
+      const channel = receiptChannel(node);
+      if (channel === null) continue;
       if (before.get(`${surface.id}/${node.id}`) === node) continue;
       const text = statusNodeText(surface, node);
       if (text.trim() === "" || AMBIENT_TOAST.test(text)) continue;
-      list.push(text);
+      list.push({ channel, text });
     }
   }
   return list;
 }
 
+/** 发送后新出现或被改写的状态回执文字列表（toast + info；不含 warning）；没有为 []。 */
+function freshStatusList(document: TspDocument, before: ReadonlyMap<string, DocNode>): string[] {
+  return freshReceipts(document, before)
+    .filter((receipt) => receipt.channel !== "warning")
+    .map((receipt) => receipt.text);
+}
+
 /** 发送后新出现或被改写的状态回执文字；没有为 null。 */
 function freshStatusNode(document: TspDocument, before: ReadonlyMap<string, DocNode>): string | null {
   return freshStatusList(document, before)[0] ?? null;
+}
+
+/** 模型显示名归一化：只留字母数字（"DeepSeek V4 Flash" ↔ "deepseek-v4-flash"、"Claude Opus 5.5" ↔ "claude-opus-5-5"）。 */
+function normalizeModelName(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, "");
+}
+
+/** 输入框显示的模型名是不是目标 `provider/modelId`（比 id 而不是仅比显示名；重名不同 provider 也能认出）。 */
+export function modelIdentityMatches(shownName: string | null, key: ModelKey): boolean {
+  if (shownName === null) return false;
+  const shown = normalizeModelName(shownName);
+  if (shown === "") return false;
+  const modelId = normalizeModelName(key.modelId);
+  if (modelId !== "" && shown === modelId) return true;
+  return shown === normalizeModelName(`${key.provider}/${key.modelId}`);
+}
+
+/** 当前模型选择器里选中的项（`p.selected` 或旧形状的 `p.current[0]`）；没有选择器为 null。 */
+function pickerSelectedId(document: TspDocument): string | null {
+  for (const surface of liveSurfaces(document)) {
+    if (!surface.nodes.has("layer")) continue;
+    const node = findNode(surface, (candidate) => candidate.k === "picker", "layer");
+    if (!node) continue;
+    if (typeof node.p.selected === "string" && node.p.selected !== "") return node.p.selected;
+    const current = node.p.current;
+    return Array.isArray(current) && typeof current[0] === "string" ? current[0] : null;
+  }
+  return null;
+}
+
+/** `/fast on|off` 的失败文案：只认 fast/priority/模型能力相关，不把无关 warning 当失败。 */
+export function isFastFailure(text: string): boolean {
+  const trimmed = text.trim();
+  return (
+    /^(?:Fast|Ultrafast) (?:is )?unavailable\b/i.test(trimmed) ||
+    /^(?:Fast|Ultrafast) mode is unavailable\b/i.test(trimmed) ||
+    /service-tier control for \/(?:fast|ultrafast)\b/i.test(trimmed) ||
+    /^priority:\s/i.test(trimmed) ||
+    /^Usage: \/(?:fast|ultrafast)\b/i.test(trimmed)
+  );
+}
+
+/** `/modelpreset` 的失败文案（omp 的 showWarning 原文；含 shadowed 保存、用法、非法名称与各结果句式）。 */
+export function isModelPresetFailure(text: string): boolean {
+  const trimmed = text.trim();
+  return (
+    /^Preset\b/.test(trimmed) ||
+    /^Invalid preset\b/.test(trimmed) ||
+    /^Usage: \/modelpreset\b/.test(trimmed) ||
+    /^Model preset not cleared\b/.test(trimmed) ||
+    /^Session (?:is on preset|left its model preset)\b/.test(trimmed) ||
+    /^Saved model preset .*still defines a preset\b/.test(trimmed)
+  );
+}
+
+/** 旧版 `/modelpreset` 成功 toast 文案（save/delete/switch/clear）。 */
+export function isModelPresetSuccess(text: string): boolean {
+  const trimmed = text.trim();
+  return /^(?:Saved model preset\b|Deleted model preset\b|Switched to preset\b|Left model preset\b)/.test(trimmed);
+}
+
+/** `/modelpreset list` 的成功回执（旧 toast / 新 inline info）。 */
+function isModelPresetListReply(text: string): boolean {
+  const trimmed = text.trim();
+  return /^(?:Model presets: |No model presets saved\b)/.test(trimmed);
+}
+
+export interface ModelPresetCommand {
+  op: "list" | "save" | "switch" | "clear" | "delete";
+  name: string | null;
+}
+
+/** 识别 `/modelpreset ...` 命令文本；不是 `/modelpreset` 返回 null。未知子命令交给 omp 报用法（按 list 路径等 warning）。 */
+export function parseModelPresetCommand(text: string): ModelPresetCommand | null {
+  const match = /^\/modelpreset(?:\s+([\s\S]*))?$/.exec(text.trim());
+  if (!match) return null;
+  const rest = (match[1] ?? "").trim();
+  if (rest === "") return { op: "list", name: null };
+  const space = rest.search(/\s/);
+  const op = (space === -1 ? rest : rest.slice(0, space)).toLowerCase();
+  const name = space === -1 ? "" : rest.slice(space).trim();
+  if (op === "list") return { op: "list", name: null };
+  if (op === "clear") return { op: "clear", name: name === "" ? null : name };
+  if (op === "save" || op === "switch" || op === "delete") return { op, name: name === "" ? null : name };
+  return { op: "list", name: null };
+}
+
+function isConfigurablePresetOp(op: ModelPresetCommand["op"]): op is "save" | "delete" {
+  return op === "save" || op === "delete";
+}
+
+/** 配置里的 `modelPresets` 有没有这个名字：null = 配置形状认不出，false = 没有。 */
+function presetPresentInConfig(config: unknown, name: string): boolean | null {
+  if (config === null || config === undefined) return false;
+  if (typeof config !== "object" || Array.isArray(config)) return null;
+  const presets = (config as Record<string, unknown>)["modelPresets"];
+  if (presets === null || presets === undefined) return false;
+  if (typeof presets !== "object" || Array.isArray(presets)) return null;
+  return Object.hasOwn(presets, name);
+}
+
+/** `/modelpreset save` 后配置里出现目标名称、`delete` 后消失，才算配置核对通过。 */
+export function presetConfigConfirms(config: unknown, op: "save" | "delete", name: string): boolean {
+  const present = presetPresentInConfig(config, name);
+  if (present === null) return false;
+  return op === "save" ? present : !present;
+}
+
+/** 读 agent 目录的全局配置（`config.yml` → `config.yaml` → `settings.json`）；读不到/解析不了返回 null，全不存在返回 {}。 */
+async function loadAgentConfig(): Promise<unknown> {
+  const dir = resolveAgentDir();
+  const files: readonly [string, "yaml" | "json"][] = [
+    ["config.yml", "yaml"],
+    ["config.yaml", "yaml"],
+    ["settings.json", "json"],
+  ];
+  for (const [file, format] of files) {
+    let text: string;
+    try {
+      text = await readFile(path.join(dir, file), "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+      return null;
+    }
+    try {
+      return format === "yaml" ? parse(text) : JSON.parse(text);
+    } catch {
+      return null;
+    }
+  }
+  return {};
+}
+
+/** `/jobs kill` 的成功句式：`Cancelled background job <id>.` / `Cancelled <N> background job(s).`。 */
+export function isJobsKillSuccess(text: string): boolean {
+  return /^Cancelled .+\.$/.test(text.trim());
+}
+
+/** `/jobs kill` 的失败/未执行句式。 */
+export function isJobsKillFailure(text: string): boolean {
+  const trimmed = text.trim();
+  return /^(?:No running background job|Could not cancel background job|Async background jobs are unavailable|Usage: \/jobs kill\b)/.test(
+    trimmed,
+  );
+}
+
+/** `/retry` 的失败/未执行句式。 */
+export function isRetryFailure(text: string): boolean {
+  const trimmed = text.trim();
+  return /^(?:Nothing to retry\b|Wait for the current response to finish|Usage: \/retry\b)/.test(trimmed);
+}
+
+/** 旧版 `/todo` 成功 toast 文案。 */
+export function isTodoSuccessText(text: string): boolean {
+  return /^(?:Appended to |Started: |Marked |Removed|Cleared all todos\.)/.test(text.trim());
+}
+
+/** `/todo` 相关失败 warning 文案（真正失败多为 error 行，这里收窄到待办相关 warning）。 */
+export function isTodoFailureText(text: string): boolean {
+  return /^(?:No todos\b|No task\b|No task or phase\b|Could not parse Markdown\b|Failed to (?:open|write|read)\b|Usage: \/todo\b|Unknown \/todo\b|No editor configured\b|Editor exited without saving\b)/.test(
+    text.trim(),
+  );
 }
 
 export interface TspCommandsHost {
@@ -152,6 +350,8 @@ export interface TspCommandsHost {
   refreshSessionMode(): Promise<void>;
   /** 当前进程报的 omp 版本（TspSession 从 hello 查询的 `ver` 读到）；没起进程 / 没报时为 null。 */
   ompVersion?(): string | null;
+  /** `/modelpreset save|delete` 后核对全局配置（agent 目录的 config.yml 等）；不给时直接读磁盘。 */
+  readAgentConfig?(): Promise<unknown>;
   goal: Pick<TspGoalTracker, "goal" | "expectObjective">;
 }
 
@@ -160,6 +360,10 @@ export class TspCommands {
 
   constructor(host: TspCommandsHost) {
     this.#host = host;
+  }
+
+  #readAgentConfig(): Promise<unknown> {
+    return this.#host.readAgentConfig ? this.#host.readAgentConfig() : loadAgentConfig();
   }
 
   async #composerTargets(): Promise<TspComposerTargets & { session: TspSession }> {
@@ -197,15 +401,28 @@ export class TspCommands {
       const previousChoice = this.#host.chosenKey();
       this.#host.setChosenKey(key);
       const errorsBefore = errorLines(session.document);
+      const receiptsBefore = statusNodes(session.document);
+      let pickedTarget = false;
+      const marker = `Session-only model: ${id}`;
+      const marked = (text: string): boolean =>
+        text.startsWith(marker) &&
+        (text.length === marker.length || text[marker.length] === "." || text[marker.length] === " ");
       session.sendEvent({ ev: "activate", sf: picker.sf, id: picker.id, item: id });
       /** 这次切换的结局：切过去了 error 为 null，omp 报了错是它的原文；还没有结局为 null。 */
       const outcome = (document: TspDocument): { error: string | null } | null => {
         const error = newErrorLine(document, errorsBefore);
         if (error !== null) return { error };
+        if (pickerSelectedId(document) === id) pickedTarget = true;
         if (findPicker(document) !== null) return null;
-        const confirmed = statusToastTexts(document).some((text) => text.includes(`Session-only model: ${id}`));
+        const freshConfirmed = freshReceipts(document, receiptsBefore).some(
+          (receipt) => receipt.channel !== "warning" && marked(receipt.text),
+        );
+        const confirmed = freshConfirmed || statusToastTexts(document).some(marked);
         const renamed = deriveComposerInfo(document)?.modelName;
-        return confirmed || (renamed !== undefined && renamed !== null && renamed !== nameBefore)
+        return confirmed ||
+          pickedTarget ||
+          (renamed !== undefined && renamed !== null && renamed !== nameBefore) ||
+          modelIdentityMatches(renamed ?? null, key)
           ? { error: null }
           : null;
       };
@@ -315,7 +532,11 @@ export class TspCommands {
    * 没给时，第一条新出现的回执就是结果。给了 `success` 而出现新的、不满足它的回执就当失败，原文抛出。
    * omp 自发的通知（`AMBIENT_TOAST`）不算新回执。
    */
-  async #runSlash(text: string, success?: (toast: string) => boolean): Promise<string> {
+  async #runSlash(
+    text: string,
+    success?: (toast: string) => boolean,
+    failure?: (text: string) => boolean,
+  ): Promise<string> {
     await this.#host.start();
     const target = await this.#host.awaitComposer();
     const session = this.#host.liveSession();
@@ -323,15 +544,21 @@ export class TspCommands {
     session.sendEvent({ ev: "send", sf: target.sf, id: target.id, text });
     return this.#host.awaitDocument(
       (document) => {
-        const texts = freshStatusList(document, before);
-        if (success) {
-          const hit = texts.find(success);
-          if (hit !== undefined) return hit;
+        const receipts = freshReceipts(document, before);
+        if (failure) {
+          const failed = receipts.find((receipt) => failure(receipt.text));
+          if (failed) throw new Error(failed.text);
         }
-        const fresh = texts[0];
-        if (fresh === undefined) return null;
-        if (success) throw new Error(fresh);
-        return fresh;
+        const statuses = receipts.filter((receipt) => receipt.channel !== "warning");
+        if (success) {
+          const hit = statuses.find((receipt) => success(receipt.text));
+          if (hit !== undefined) return hit.text;
+          // 有失败谓词时，不匹配 success 的其它 notice 当无关行忽略；没有时保持旧语义：第一条新回执就是失败回复。
+          if (failure === undefined && statuses[0] !== undefined) throw new Error(statuses[0].text);
+          return null;
+        }
+        const fresh = statuses[0];
+        return fresh === undefined ? null : fresh.text;
       },
       CONFIRM_TIMEOUT_MS,
       `omp did not confirm ${text}`,
@@ -340,30 +567,133 @@ export class TspCommands {
   }
 
   /**
-   * 会话级斜杠命令（`TaskCommand` 拼出的文本，见 shared/omp-output）：串在界面操作队列里执行，返回 omp 的状态回执原文（toast 或 `omp.notice.info`）。
-   * 只有以 toast / 状态行回应的命令用得了；弹窗、main 里加普通文字的命令（`/jobs`、`/memory`…）等不到回执，超时报 "omp did not confirm"。
+   * `/modelpreset`：成功多为 `feedback.state`（native TSP 下不产生节点），失败是 `omp.notice.warning` 或 error 行。
+   * save/delete 以配置里目标名称出现/消失（延迟核对，最多读几次文件，不 spawn `omp config list`）确认；
+   * switch/clear 以短 settle 内没有预设相关 warning/error 确认（`modelRoleStorage=session` 时不写全局 modelPreset 键，
+   * 不能盯配置）。旧版成功 toast 即时通过；成功后返回原文（新版无回执返回空串，不抛错，调用方照常刷新配置）。
    */
-  runSessionCommand(text: string, success?: (toast: string) => boolean): Promise<string> {
-    return this.#host.exclusive(() => this.#runSlash(text, success));
+  async #runModelPreset(
+    text: string,
+    command: ModelPresetCommand,
+    success?: (toast: string) => boolean,
+  ): Promise<string> {
+    await this.#host.start();
+    const target = await this.#host.awaitComposer();
+    const session = this.#host.liveSession();
+    const before = statusNodes(session.document);
+    const errorsBefore = errorLines(session.document);
+    const configurable = isConfigurablePresetOp(command.op);
+    const configBefore = configurable ? await this.#readAgentConfig() : null;
+    const configReadable = !configurable || configBefore !== null;
+    const alreadySatisfied =
+      configurable &&
+      configBefore !== null &&
+      command.name !== null &&
+      presetConfigConfirms(configBefore, command.op as "save" | "delete", command.name);
+    session.sendEvent({ ev: "send", sf: target.sf, id: target.id, text });
+    const check = (document: TspDocument): string | null => {
+      const error = newErrorLine(document, errorsBefore);
+      if (error !== null) throw new Error(error);
+      for (const receipt of freshReceipts(document, before)) {
+        if (isModelPresetFailure(receipt.text)) throw new Error(receipt.text);
+        if (receipt.channel === "warning") continue;
+        if (success?.(receipt.text) || isModelPresetSuccess(receipt.text)) return receipt.text;
+        if (command.op === "list" && isModelPresetListReply(receipt.text)) return receipt.text;
+      }
+      return null;
+    };
+    if (command.op === "list") {
+      return this.#host.awaitDocument(check, CONFIRM_TIMEOUT_MS, `omp did not confirm ${text}`, false);
+    }
+    let waited = 0;
+    let configChecks = 0;
+    for (;;) {
+      const remaining = PRESET_TIMEOUT_MS - waited;
+      if (remaining <= 0) break;
+      const slice = Math.min(PRESET_SLICE_MS, remaining);
+      try {
+        return await this.#host.awaitDocument(check, slice, PRESET_SLICE_TIMEOUT, false);
+      } catch (error) {
+        if (!(error instanceof Error) || error.message !== PRESET_SLICE_TIMEOUT) throw error;
+      }
+      waited += slice;
+      if (
+        configurable &&
+        command.name !== null &&
+        configReadable &&
+        !alreadySatisfied &&
+        configChecks === 0 &&
+        waited >= PRESET_CONFIG_FIRST_MS
+      ) {
+        configChecks = 1;
+        const config = await this.#readAgentConfig();
+        if (config === null) return "";
+        if (presetConfigConfirms(config, command.op as "save" | "delete", command.name)) return "";
+      }
+      if (waited >= PRESET_SETTLE_MS) {
+        if (!configurable || !configReadable || alreadySatisfied) return "";
+        if (configChecks <= 1 && command.name !== null) {
+          configChecks = 2;
+          const config = await this.#readAgentConfig();
+          if (config === null) return "";
+          if (presetConfigConfirms(config, command.op as "save" | "delete", command.name)) return "";
+        }
+      }
+    }
+    throw new Error(`omp did not confirm ${text}`);
   }
 
   /**
-   * 成功时 omp 不发 toast、出错才发的会话命令（`/jobs kill <id>|all`，实测 18.12.5：成功只是作业卡片变 cancelled，
-   * 未知 id 是 `No running background job with id "x".`，缺参数是 `Usage: /jobs kill <id>|all`）。
-   * 发出后观察 `QUIET_SETTLE_MS`：出现新 toast 就以原文 reject，没出现算成功，返回 ""。
+   * 会话级斜杠命令（`TaskCommand` 拼出的文本，见 shared/omp-output）：串在界面操作队列里执行，返回 omp 的状态回执原文
+   * （toast、`omp.notice.info` 或 `omp.notice.warning`）。`/modelpreset` 走内部专用确认路径（成功多为 `feedback.state`，无节点）。
+   * `failure` 是调用方给的失败匹配谓词：匹配的 warning/回执原文抛出，不匹配的无关行忽略（不把任意 warning 当失败）。
+   */
+  runSessionCommand(
+    text: string,
+    success?: (toast: string) => boolean,
+    failure?: (text: string) => boolean,
+  ): Promise<string> {
+    return this.#host.exclusive(() => {
+      const preset = parseModelPresetCommand(text);
+      if (preset !== null) return this.#runModelPreset(text, preset, success);
+      return this.#runSlash(text, success, failure);
+    });
+  }
+
+  /**
+   * 成功时 omp 不发 toast、出错才发的会话命令（`/jobs kill <id>|all`、`/retry`）。观察 toast + `omp.notice.info` +
+   * error/warning 新行：`/jobs kill` 按源码句式判成功（`Cancelled ... .`）或失败（`No running background job…` 等）原文 reject；
+   * `/retry` 的 `Nothing to retry` 原文 reject。无关 notice/warning 忽略，窗口内没有相关行保持旧版 quiet 语义返回 ""。
    */
   runQuietCommand(text: string): Promise<string> {
     return this.#host.exclusive(async () => {
       await this.#host.start();
       const target = await this.#host.awaitComposer();
       const session = this.#host.liveSession();
-      const before = statusToastTexts(session.document);
+      const before = statusNodes(session.document);
+      const errorsBefore = errorLines(session.document);
+      const trimmed = text.trim();
+      const jobsKill = /^\/jobs kill(?:\s|$)/.test(trimmed);
+      const retry = /^\/retry(?:\s|$)/.test(trimmed);
       session.sendEvent({ ev: "send", sf: target.sf, id: target.id, text });
       try {
         return await this.#host.awaitDocument<string>(
           (document) => {
-            const fresh = freshToast(document, before);
-            if (fresh !== undefined) throw new Error(fresh);
+            const error = newErrorLine(document, errorsBefore);
+            if (error !== null) throw new Error(error);
+            for (const receipt of freshReceipts(document, before)) {
+              const current = receipt.text;
+              if (jobsKill) {
+                if (isJobsKillSuccess(current)) return current;
+                if (isJobsKillFailure(current)) throw new Error(current);
+                continue;
+              }
+              if (retry) {
+                if (isRetryFailure(current)) throw new Error(current);
+                continue;
+              }
+              if (receipt.channel === "toast") throw new Error(current);
+            }
             return null;
           },
           QUIET_SETTLE_MS,
@@ -463,28 +793,39 @@ export class TspCommands {
   }
 
   /**
-   * `/todo <动词>`（omp 18.12.6 实测，docs/architecture/todo-board.md）：成功 = 一条新的状态 toast（`Appended to Alpha: …` /
-   * `Started: …` / `Marked completed: …` / `Removed: …` / `Cleared all todos.`），返回它的原文；失败（没匹配到、缺参数）不是 toast，
-   * 而是对话里新增一行 `Error: …`（shared/tsp/error-lines.ts），以原文 reject。
+   * `/todo <动词>`：omp 19.9 成功分支走 `feedback.state`（无 toast），以 HUD 待办（`deriveTodoPhases`）相对命令前变化确认；
+   * 旧版状态 toast 保留为快速成功分支。失败（没匹配到、缺参数）是新增 `Error: …` 行或待办相关 warning，原文 reject；
+   * 空待办上的 no-op（如无参数 done/rm）没有 HUD 变化，短 settle 内没有失败回执也算成功。
    */
   runTodoCommand(text: string): Promise<string> {
     return this.#host.exclusive(async () => {
       await this.#host.start();
       const target = await this.#host.awaitComposer();
       const session = this.#host.liveSession();
-      const toastsBefore = statusToastTexts(session.document);
+      const before = statusNodes(session.document);
       const errorsBefore = errorLines(session.document);
+      const todoBefore = JSON.stringify(deriveTodoPhases(session.document));
       session.sendEvent({ ev: "send", sf: target.sf, id: target.id, text });
-      return this.#host.awaitDocument(
-        (document) => {
-          const error = newErrorLine(document, errorsBefore);
-          if (error !== null) throw new Error(error);
-          return freshToast(document, toastsBefore) ?? null;
-        },
-        CONFIRM_TIMEOUT_MS,
-        `omp did not confirm ${text}`,
-        false,
-      );
+      try {
+        return await this.#host.awaitDocument<string>(
+          (document) => {
+            const error = newErrorLine(document, errorsBefore);
+            if (error !== null) throw new Error(error);
+            for (const receipt of freshReceipts(document, before)) {
+              if (isTodoFailureText(receipt.text)) throw new Error(receipt.text);
+              if (receipt.channel === "warning") continue;
+              if (isTodoSuccessText(receipt.text)) return receipt.text;
+            }
+            return JSON.stringify(deriveTodoPhases(document)) !== todoBefore ? "" : null;
+          },
+          TODO_SETTLE_MS,
+          TODO_SETTLED,
+          false,
+        );
+      } catch (error) {
+        if (error instanceof Error && error.message === TODO_SETTLED) return "";
+        throw error;
+      }
     });
   }
 
@@ -706,12 +1047,43 @@ export class TspCommands {
 
   // ───── 快速/慢速模式 ─────
 
-  /** `/fast on|off`。模型不支持时 omp 的 toast 原文作为错误抛出。 */
+  /**
+   * `/fast on|off`：omp 19.9 成功走 `feedback.state`（无节点），以输入框闪电图标 `composerInfo().fast` 与目标一致为主成功判据；
+   * 旧版 toast（"Fast mode enabled" / "Fast mode disabled"）即时通过；模型不支持等 fast/priority 相关 warning/error 原文抛出，
+   * 无关 warning/notice 不误判。超时收紧到 3s。
+   */
   setFastMode(enabled: boolean): Promise<void> {
     return this.#host.exclusive(async () => {
       if (enabled && this.#host.composerInfo().fast) return;
-      await this.#runSlash(enabled ? "/fast on" : "/fast off", (toast) =>
-        (enabled ? /^Fast mode enabled/ : /^Fast mode disabled/).test(toast),
+      await this.#host.start();
+      const target = await this.#host.awaitComposer();
+      const session = this.#host.liveSession();
+      if ((deriveComposerInfo(session.document)?.fast ?? this.#host.composerInfo().fast) === enabled) {
+        this.#host.syncComposer();
+        return;
+      }
+      const text = enabled ? "/fast on" : "/fast off";
+      const before = statusNodes(session.document);
+      const errorsBefore = errorLines(session.document);
+      session.sendEvent({ ev: "send", sf: target.sf, id: target.id, text });
+      await this.#host.awaitDocument(
+        (document) => {
+          const error = newErrorLine(document, errorsBefore);
+          if (error !== null) throw new Error(error);
+          for (const receipt of freshReceipts(document, before)) {
+            if (isFastFailure(receipt.text)) throw new Error(receipt.text);
+            if (
+              receipt.channel !== "warning" &&
+              (enabled ? /^Fast mode enabled/ : /^Fast mode disabled/).test(receipt.text)
+            )
+              return true;
+          }
+          const fast = deriveComposerInfo(document)?.fast ?? this.#host.composerInfo().fast;
+          return fast === enabled ? true : null;
+        },
+        FAST_TIMEOUT_MS,
+        `omp did not confirm ${text}`,
+        false,
       );
       this.#host.syncComposer();
     });

@@ -2,7 +2,8 @@
 //
 // 实测要点：
 // - `--json` 只对部分子命令有效：`list`、`doctor`、`features`、`config list`、`link` 输出 JSON；
-//   `marketplace list`、`discover`、`install`、`upgrade`、`uninstall <name@marketplace>`、`marketplace add/remove/update` 即使带 `--json`
+//   `enable`/`disable`（`{"enabled": id}` / `{"disabled": id}`）和 npm 的 `uninstall`/`upgrade` 也输出 JSON；
+//   `marketplace list`、`discover`、`install`、市场插件的 `upgrade`/`uninstall`、`marketplace add/remove/update` 即使带 `--json`
 //   也输出纯文本（`✔ …` / `✘ …` 行）。`features --enable` 的 JSON 前面还有一行 `✔ Updated features for …`。
 // - 市场插件（`name@marketplace`）没有 features / config 子命令（`Plugin "…" not found`）；只有 npm / link 插件有。
 // - `marketplace list` / `discover` 没有任何条目时输出一句话；`discover` 不带市场名时不标出每个插件属于哪个市场，
@@ -146,16 +147,45 @@ export function extractJson(stdout: string, what: string): unknown {
 }
 
 /**
- * 输出里的结果句：去掉 `✔` / `✘` 前缀，取第一行有内容的文字。JSON 行（`{"enabled":…}`、feature 命令跟在提示后面的 JSON）不是给人看的，
- * 跳过；只有 JSON 时返回空串（界面不弹 toast，开关本身已经变了）。
+ * 输出里的结果句：去掉 `✔` / `✘` 前缀，取第一行有内容的文字。只有 JSON 时（`enable`/`disable`、npm 的 `uninstall`/`upgrade` 带 `--json`），
+ * 从关键字段合成一句简短提示；认不出的 JSON 返回空串（界面不弹 toast，动作本身已经成功）。
  */
 export function actionMessage(stdout: string): string {
-  return (
-    stdout
-      .split(/\r?\n/)
-      .map((line) => line.replace(/^\s*[✔✘]\s*/u, "").trim())
-      .find((line) => line !== "" && !/^[[{]/.test(line)) ?? ""
-  );
+  const lines = stdout.split(/\r?\n/);
+  const text = lines
+    .map((line) => line.replace(/^\s*[✔✘]\s*/u, "").trim())
+    .find((line) => line !== "" && !/^[[{]/.test(line));
+  if (text !== undefined) return text;
+  const start = lines.findIndex((line) => /^\s*\{/.test(line));
+  if (start === -1) return "";
+  try {
+    return jsonActionMessage(JSON.parse(lines.slice(start).join("\n")));
+  } catch {
+    return "";
+  }
+}
+
+function jsonActionMessage(data: unknown): string {
+  if (!isRecord(data)) return "";
+  const enabled = str(data["enabled"]);
+  if (enabled !== null) return `Enabled ${enabled}`;
+  const disabled = str(data["disabled"]);
+  if (disabled !== null) return `Disabled ${disabled}`;
+  const uninstalled = str(data["uninstalled"]);
+  if (uninstalled !== null) return `Uninstalled ${uninstalled}`;
+  const upgraded = str(data["upgraded"]);
+  if (upgraded !== null) {
+    const from = str(data["from"]);
+    const to = str(data["to"]);
+    if (data["changed"] === false) return `${upgraded} is up to date${to === null ? "" : ` (${to})`}`;
+    if (from !== null && to !== null && from !== to) return `Upgraded ${upgraded} from ${from} to ${to}`;
+    return to === null ? `Upgraded ${upgraded}` : `Upgraded ${upgraded} to ${to}`;
+  }
+  const name = str(data["name"]);
+  const version = str(data["version"]);
+  if (name !== null && (version !== null || isRecord(data["manifest"])))
+    return `Installed ${name}${version === null ? "" : `@${version}`}`;
+  return "";
 }
 
 function str(value: unknown): string | null {
@@ -171,7 +201,8 @@ function schemaOf(value: unknown): Record<string, PluginSettingSchema> {
     if ("default" in raw) entry.default = raw["default"];
     const description = str(raw["description"]);
     if (description !== null) entry.description = description;
-    if (Array.isArray(raw["enum"])) entry.enum = raw["enum"];
+    const values = Array.isArray(raw["values"]) ? raw["values"] : raw["enum"];
+    if (Array.isArray(values)) entry.enum = values;
     out[key] = entry;
   }
   return out;
@@ -283,10 +314,11 @@ export function parseMarketplaceList(stdout: string): MarketplaceSource[] {
 
 /**
  * `omp plugin discover <市场>`（纯文本）：`Available Plugins (<市场>):`、空行，每个插件一行 `  <名称>[@<版本>]`，
- * 下面是缩进 4 格的说明（可能多行）；没有时是 `No plugins available`。名称里没有 `@`，所以最后一个 `@` 之后就是版本。
+ * 下面是缩进 4 格的说明（可能多行）；没有时是 `No plugins available`（带市场名时是 `No plugins found in <市场>`）。
+ * 名称里没有 `@`，所以最后一个 `@` 之后就是版本。
  */
 export function parseDiscover(stdout: string): DiscoverEntry[] {
-  if (/^\s*No plugins available/m.test(stdout)) return [];
+  if (/^\s*No plugins (?:available|found in\b)/m.test(stdout)) return [];
   if (!/^\s*Available Plugins/m.test(stdout)) throw new PluginOutputError("discover", stdout);
   const out: { name: string; version: string | null; description: string[] }[] = [];
   for (const line of stdout.split(/\r?\n/)) {

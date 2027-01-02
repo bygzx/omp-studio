@@ -9,7 +9,14 @@ import { readSessionUsage } from "../src/main/tsp/session-files.ts";
 import { feedSessionText, MAX_SESSION_FILE_BYTES } from "../src/main/tsp/session-file-reader.ts";
 
 let seq = 0;
-const reply = (id: string, parentId: string | null, model: string, total: number, cost: number) =>
+const reply = (
+  id: string,
+  parentId: string | null,
+  model: string,
+  total: number,
+  cost: number,
+  usageExtra: object = {},
+) =>
   JSON.stringify({
     type: "message",
     id,
@@ -18,7 +25,15 @@ const reply = (id: string, parentId: string | null, model: string, total: number
       role: "assistant",
       provider: "anthropic",
       model,
-      usage: { input: 1, output: total - 1, cacheRead: 0, cacheWrite: 0, totalTokens: total, cost: { total: cost } },
+      usage: {
+        input: 1,
+        output: total - 1,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: total,
+        cost: { total: cost },
+        ...usageExtra,
+      },
     },
     seq: seq++,
   });
@@ -119,6 +134,74 @@ describe("summarizeSessionUsage", () => {
     expect(leafAt("a2")).toMatchObject([{ total: 110 }]);
     expect(leafAt("gone")).toMatchObject([{ total: 110 }]);
     expect(leafAt(null)).toEqual([]);
+  });
+
+  it("cacheReadMissing：全部缺失标 cacheReadMissing，部分缺失标 cacheReadPartial，老数据不带字段", () => {
+    const allMissing = [
+      user("u1", null),
+      reply("a1", "u1", "codex", 100, 1, { cacheReadMissing: true }),
+      reply("a2", "a1", "codex", 50, 0.5, { cacheReadMissing: true }),
+    ].join("\n");
+    const missing = summarizeSessionUsage(allMissing);
+    expect(missing.models[0]).toMatchObject({
+      modelId: "codex",
+      requests: 2,
+      cacheReadMissingCalls: 2,
+      cacheReadMissing: true,
+    });
+    expect(missing.models[0]?.cacheReadPartial).toBeUndefined();
+    expect(missing.cacheReadMissingCalls).toBe(2);
+    expect(missing.cacheReadMissing).toBe(true);
+    expect(missing.cacheReadPartial).toBeUndefined();
+    expect(totalUsage(missing)).toMatchObject({ cacheReadMissingCalls: 2, cacheReadMissing: true });
+
+    const partial = [
+      user("u1", null),
+      reply("a1", "u1", "codex", 100, 1, { cacheReadMissing: true }),
+      reply("a2", "a1", "codex", 50, 0.5, { cacheRead: 40 }),
+    ].join("\n");
+    const part = summarizeSessionUsage(partial);
+    expect(part.models[0]).toMatchObject({
+      requests: 2,
+      cacheRead: 40,
+      cacheReadMissingCalls: 1,
+      cacheReadPartial: true,
+    });
+    expect(part.models[0]?.cacheReadMissing).toBeUndefined();
+    expect(part.cacheReadMissingCalls).toBe(1);
+    expect(part.cacheReadPartial).toBe(true);
+    expect(part.cacheReadMissing).toBeUndefined();
+    expect(totalUsage(part)).toMatchObject({ cacheReadMissingCalls: 1, cacheReadPartial: true });
+
+    const legacy = summarizeSessionUsage([user("u1", null), reply("a1", "u1", "codex", 100, 1)].join("\n"));
+    expect("cacheReadMissingCalls" in legacy).toBe(false);
+    expect("cacheReadMissing" in legacy).toBe(false);
+    expect("cacheReadPartial" in legacy).toBe(false);
+    expect("cacheReadMissingCalls" in legacy.models[0]!).toBe(false);
+    expect("cacheReadMissing" in legacy.models[0]!).toBe(false);
+    expect("cacheReadPartial" in legacy.models[0]!).toBe(false);
+  });
+
+  it("cacheReadMissing 压缩窗口：当前窗口和 whole 各自统计缺失调用数", () => {
+    const text = [
+      user("u1", null),
+      reply("a1", "u1", "codex", 1000, 1, { cacheReadMissing: true }),
+      reply("a2", "a1", "codex", 200, 0.2, { cacheRead: 50 }),
+      JSON.stringify({ type: "compaction", id: "c1", parentId: "a2", firstKeptEntryId: "a2" }),
+      reply("a3", "c1", "codex", 30, 0.03, { cacheReadMissing: true }),
+    ].join("\n");
+    const result = summarizeSessionUsage(text);
+    // 当前窗口 a2 + a3：1/2 缺失。
+    expect(result.cacheReadMissingCalls).toBe(1);
+    expect(result.cacheReadPartial).toBe(true);
+    expect(result.cacheReadMissing).toBeUndefined();
+    // whole a1 + a2 + a3：2/3 缺失。
+    expect(result.whole?.cacheReadMissingCalls).toBe(2);
+    expect(result.whole?.cacheReadPartial).toBe(true);
+    expect(result.whole?.cacheReadMissing).toBeUndefined();
+    // 模型行只算当前窗口：a2 已上报、a3 缺失。
+    expect(result.models[0]).toMatchObject({ cacheRead: 50, cacheReadMissingCalls: 1, cacheReadPartial: true });
+    expect(result.models[0]?.cacheReadMissing).toBeUndefined();
   });
 
   it("最近一次压缩之后有 /clear（reset_boundary）：从它之后算", () => {

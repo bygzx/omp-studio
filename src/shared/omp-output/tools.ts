@@ -53,15 +53,37 @@ export function deviceToolNames(tools: readonly ToolEntry[]): Set<string> {
   return names;
 }
 
+const TOOL_CONFIG_ALIASES: Readonly<Record<string, string>> = {
+  security_scan: "security.enabled",
+  rewind: "checkpoint.enabled",
+};
+
 /**
- * 工具名 → omp 里开关它的设置项。`ast_edit` 的设置是 `astEdit.enabled`，`web_search` 是 `web_search.enabled`：
+ * 工具名 → omp 里开关它的设置项。显式别名：`security_scan` 是 `security.enabled`、`rewind` 是 `checkpoint.enabled`
+ * （和 `checkpoint` 共用同一个设置键）；其余 `ast_edit` 的设置是 `astEdit.enabled`，`web_search` 是 `web_search.enabled`：
  * 两种写法都试，取快照里真有的那个；没有就不提供开关。
  */
 export function toolConfigKey(name: string, knownKeys: ReadonlySet<string>): string | null {
+  const alias = TOOL_CONFIG_ALIASES[name];
+  if (alias !== undefined) return knownKeys.has(alias) ? alias : null;
   const camel = name.replace(/_([a-z0-9])/g, (_whole, ch: string) => ch.toUpperCase());
   for (const base of [name, camel]) {
     const key = `${base}.enabled`;
     if (knownKeys.has(key)) return key;
   }
+  return null;
+}
+
+/**
+ * 工具的枚举设置项（如 `find.enabled` 的 auto/on/off）的可选值：config meta 的 options 优先；
+ * `find.enabled` 没带 options 时回退到 auto / on / off 三项；其他键或没有键时不是枚举。
+ */
+export function toolEnumOptions(
+  configKey: string | null,
+  metaOptions: readonly string[] | null | undefined,
+): string[] | null {
+  if (configKey === null) return null;
+  if (metaOptions !== null && metaOptions !== undefined && metaOptions.length > 0) return [...metaOptions];
+  if (configKey === "find.enabled") return ["auto", "on", "off"];
   return null;
 }

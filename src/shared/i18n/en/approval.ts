@@ -13,7 +13,7 @@ export const approval = {
   "desc.yolo": "Never asks before reads, edits or commands; subagents too",
   sourceProject: "project config",
   sourceGlobal: "global config",
-  projectLocked: "Set by the project config (.omp/config.yml)",
+  projectLocked: "Set by the project config",
   forget: "Forget remembered approvals",
   "desc.forget": "Applies to all sessions",
   forgetUnavailable: "Available after the first message",

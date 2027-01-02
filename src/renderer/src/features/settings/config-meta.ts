@@ -174,12 +174,12 @@ export function shortValue(value: unknown, max = 48): string {
 
 export type NumberUnit = "ms" | "seconds" | "percent";
 
-/** 数字项的单位，从 key 最后一段的后缀推：Ms → ms、Seconds → 秒 / s、Percent → %。 */
+/** 数字项的单位，从 key 最后一段的后缀推：Ms → ms、Seconds/Sec → 秒 / s、Percent/Pct → %。 */
 export function numberUnit(key: string): NumberUnit | null {
   const last = key.slice(key.lastIndexOf(".") + 1);
   if (last.endsWith("Ms")) return "ms";
-  if (last.endsWith("Seconds")) return "seconds";
-  if (last.endsWith("Percent")) return "percent";
+  if (last.endsWith("Seconds") || last.endsWith("Sec")) return "seconds";
+  if (last.endsWith("Percent") || last.endsWith("Pct")) return "percent";
   return null;
 }
 

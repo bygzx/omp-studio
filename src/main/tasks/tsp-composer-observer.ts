@@ -265,6 +265,15 @@ export class TspComposerObserver {
       ...(totals !== null && totals.tokensMissingCalls !== undefined
         ? { tokensMissingCalls: totals.tokensMissingCalls }
         : {}),
+      ...(totals !== null && totals.cacheReadMissingCalls !== undefined
+        ? { cacheReadMissingCalls: totals.cacheReadMissingCalls }
+        : {}),
+      ...(totals !== null && totals.cacheReadMissing !== undefined
+        ? { cacheReadMissing: totals.cacheReadMissing }
+        : {}),
+      ...(totals !== null && totals.cacheReadPartial !== undefined
+        ? { cacheReadPartial: totals.cacheReadPartial }
+        : {}),
     };
   }
 

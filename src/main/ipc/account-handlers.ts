@@ -99,6 +99,9 @@ export const accountHandlers: HandlerGroup<
   // omp 实际取 key 的变量（provider-keys.ts 的 providerKeyEnv）写在 agent 目录 `.env` 里时改那一行（omp 优先用它，存凭据库不生效，setEnvKey）；否则存凭据库。
   saveApiKey: async (providerId, key) => {
     const id = parseProviderId(providerId);
+    // Cloudflare 需要 token + accountId(+gatewayId) 多步登录，裸 key 存了必失败：UI 不显示入口，后端同样拒绝写入。
+    if (id === "cloudflare-ai-gateway" || id === "cloudflare-workers-ai")
+      throw new Error("Cloudflare requires multi-step login with account ID; use the login flow instead");
     const raw = parseApiKey(key);
     const agentDir = resolveAgentDir();
     const env = acceptsApiKey(id) ? providerKeyEnv(id, envSourceOf(await readEnvText(agentDir))) : null;

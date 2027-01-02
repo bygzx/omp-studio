@@ -86,11 +86,13 @@ describe("commandName", () => {
 });
 
 describe("插件重载的版本分支", () => {
-  it("19.7 用 /reload-plugins，19.8 起用 /reload keep；预发布按核心版本算", () => {
+  it("19.7.0 用 /reload-plugins，19.7.1 起用 /reload keep；预发布按核心版本算", () => {
     expect(pluginReloadMode("19.7.0")).toBe("legacy");
-    expect(pluginReloadMode("19.7.9")).toBe("legacy");
+    expect(pluginReloadMode("19.7.1")).toBe("keep");
+    expect(pluginReloadMode("19.7.9")).toBe("keep");
     expect(pluginReloadMode("19.8.0")).toBe("keep");
-    expect(pluginReloadMode("19.8.0-canary.1")).toBe("keep");
+    expect(pluginReloadMode("19.7.1-canary.1")).toBe("keep");
+    expect(pluginReloadMode("19.9.2")).toBe("keep");
     expect(pluginReloadMode("19.10.0")).toBe("keep");
     expect(pluginReloadMode("20.0.0")).toBe("keep");
   });

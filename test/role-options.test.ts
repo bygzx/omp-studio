@@ -1,6 +1,7 @@
 // 设置 → 模型的角色表和"编辑…"对话框：每个角色（或备用链的 key）只列它能用的模型（照 omp 18.12.6 的 MODEL_ROLES.accepts）。
 import { describe, expect, it } from "vitest";
 import type { ModelOption, RunnerModel } from "../src/shared/ipc.ts";
+import { thinkingLevelOptions } from "../src/shared/ui/new-task-default.ts";
 import { roleKinds } from "../src/renderer/src/features/composer/model-groups.ts";
 import {
   candidatesOfKinds,
@@ -71,18 +72,30 @@ describe("角色的候选模型", () => {
     expect(sourcesReady(roleKinds("web"), { chat: null, runners: sources.runners })).toBe(true);
   });
 
-  it("角色档位下拉：模型声明 persistent 时才列出它", () => {
+  it("角色档位下拉：模型声明 persistent 时才列出它，且总含 off", () => {
     const reasoning = (thinkingEfforts: ModelOption["thinkingEfforts"]): ModelSources => ({
       chat: [{ ...chat("openai", "gpt-5", "GPT-5"), reasoning: true, thinkingEfforts }],
       runners: [],
     });
     expect(levelsOfSelector("openai/gpt-5", reasoning(["low", "high", "persistent"]))).toEqual([
       "auto",
+      "off",
       "low",
       "high",
       "persistent",
     ]);
-    expect(levelsOfSelector("openai/gpt-5", reasoning(["low", "high"]))).toEqual(["auto", "low", "high"]);
+    expect(levelsOfSelector("openai/gpt-5", reasoning(["low", "high"]))).toEqual(["auto", "off", "low", "high"]);
+  });
+
+  it("角色档位下拉含 off，新任务默认档位选项仍不含 off；不支持思考的模型没有档位", () => {
+    const model: ModelOption = {
+      ...chat("openai", "gpt-5", "GPT-5"),
+      reasoning: true,
+      thinkingEfforts: ["low", "high"],
+    };
+    expect(levelsOfSelector("openai/gpt-5", { chat: [model], runners: [] })).toEqual(["auto", "off", "low", "high"]);
+    expect(thinkingLevelOptions(model, null)).toEqual(["auto", "low", "high"]);
+    expect(levelsOfSelector("openai/gpt-5", { chat: [{ ...model, reasoning: false }], runners: [] })).toEqual([]);
   });
 
   it("备用链的 key：角色按角色；具体模型按它的类别；provider/* 按那个 provider 有的全部类别；认不出来的当对话模型", () => {

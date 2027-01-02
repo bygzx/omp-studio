@@ -10,8 +10,10 @@
 //   /computer            → "Computer use enabled for this session. Computer use: enabled · prelude: active · configured: …"
 //   /computer status     → "Computer use: disabled · prelude: inactive · configured: display=active, …"
 //   /advisor             → "Advisor enabled."；rpc-ui /advisor status → "Advisor is disabled."
+//                          未配 advisor 角色模型时 omp 19.9："Advisor setting enabled, but no model is assigned to the 'advisor' role."（配置开启，仍算 on）
 //   /browser             → "Browser mode: visible"；/browser status → "Usage: /browser [headless|visible]"（不是状态）
-//   /prewalk             → "prewalk: Prewalk: target … already matches …"；/prewalk status → "Usage: /prewalk [restart|off]"
+//   /prewalk             → 旧版："prewalk: Prewalk: target … already matches …"；omp 19.9："Prewalk on: …" / "Prewalk off: …" /
+//                          "Prewalk restarted: …" / "Prewalk reset: …" / "Prewalk already off for this session; …"；/prewalk status → "Usage: /prewalk [restart|off]"
 //   /fast status → "Fast mode is off."；/slow status → "Slow mode is off."；/fast on|off → "Fast mode enabled" / "Fast mode disabled"；
 //   /slow on|off → "Slow mode on: …" / "Slow mode off: …"（task-speed-modes 沿用的原文）
 //   不支持的模型：/fast → "priority: The current model has no service-tier control for /fast to toggle."（不是状态，返回 null）
@@ -22,9 +24,14 @@ import type { TOGGLE_NAMES } from "./index.ts";
 export type ToggleName = (typeof TOGGLE_NAMES)[number];
 export type BrowserMode = "visible" | "headless";
 
-/** 一条 toast 读出来的开关状态。prewalk 没有开/关状态，只有 omp 的最后一句话。 */
+/**
+ * 一条 toast 读出来的开关状态。prewalk 保留 omp 的最后一句话作为 `message`（界面显示原文）；
+ * `on` 只在文案明确表示已布防（on / restarted）或已取消/未布防（off / reset / already off）时给出，认不出不猜。
+ */
 export type ToggleObservation =
-  { name: ToggleName; on: boolean } | { name: "browser"; mode: BrowserMode } | { name: "prewalk"; message: string };
+  | { name: ToggleName; on: boolean }
+  | { name: "browser"; mode: BrowserMode }
+  | { name: "prewalk"; message: string; on?: boolean };
 
 /**
  * 本会话里被 `/命令` 改过（或查询过）的值。null = 本会话没动过，生效的是配置默认值（界面用 `omp config list` 的值补）。
@@ -67,8 +74,8 @@ const patterns: readonly { name: ToggleName; pattern: RegExp }[] = [
   { name: "extendedContext", pattern: new RegExp(`^Extended context (?:is )?(${ENABLE_WORDS})\\b`, "i") },
   // "Computer use enabled for this session. …" / "Computer use: disabled · prelude: …"
   { name: "computer", pattern: new RegExp(`^Computer use:? (${ENABLE_WORDS})\\b`, "i") },
-  // "Advisor enabled." / "Advisor is disabled."
-  { name: "advisor", pattern: new RegExp(`^Advisor (?:is )?(${ENABLE_WORDS})\\b`, "i") },
+  // "Advisor enabled." / "Advisor is disabled." / "Advisor setting enabled, but no model is assigned to the 'advisor' role."
+  { name: "advisor", pattern: new RegExp(`^Advisor (?:setting )?(?:is )?(${ENABLE_WORDS})\\b`, "i") },
   // "Fast mode enabled" / "Fast mode is off."
   { name: "fast", pattern: new RegExp(`^Fast mode (?:is )?(${ENABLE_WORDS})\\b`, "i") },
   // "Slow mode on: …" / "Slow mode is off."
@@ -76,7 +83,12 @@ const patterns: readonly { name: ToggleName; pattern: RegExp }[] = [
 ];
 
 const browserPattern = /^Browser mode: (visible|headless)\b/i;
-const prewalkPattern = /^prewalk:\s*(.+)$/is;
+/** 旧版包装（`prewalk: Prewalk: target …`）：只留 omp 的原话，没有明确开关状态。 */
+const legacyPrewalkPattern = /^prewalk:\s*(.+)$/is;
+/** omp 19.9 的 prewalk 回执：Prewalk on:/off:/restarted:/reset:/already off。 */
+const prewalkPattern = /^(Prewalk (?:on|off|restarted|reset|already off)\b.*)$/is;
+const prewalkOn = /^Prewalk (?:on|restarted)\b/i;
+const prewalkOff = /^Prewalk (?:off|reset|already off)\b/i;
 
 const isOn = (word: string): boolean => {
   const lower = word.toLowerCase();
@@ -92,8 +104,14 @@ export function parseToggleToast(text: string): ToggleObservation | null {
   }
   const browser = browserPattern.exec(trimmed);
   if (browser?.[1] !== undefined) return { name: "browser", mode: browser[1].toLowerCase() as BrowserMode };
+  const legacyPrewalk = legacyPrewalkPattern.exec(trimmed);
+  if (legacyPrewalk?.[1] !== undefined) return { name: "prewalk", message: legacyPrewalk[1].trim() };
   const prewalk = prewalkPattern.exec(trimmed);
-  if (prewalk?.[1] !== undefined) return { name: "prewalk", message: prewalk[1].trim() };
+  if (prewalk?.[1] !== undefined) {
+    const message = prewalk[1].trim();
+    const on = prewalkOn.test(message) ? true : prewalkOff.test(message) ? false : undefined;
+    return { name: "prewalk", message, ...(on === undefined ? {} : { on }) };
+  }
   return null;
 }
 

@@ -629,13 +629,19 @@ test("自定义提供商：模型标成生图 → models.yml 写 api: openai-ima
       })
       .toBe("img-proxy/img-a");
 
-    // 工具与权限：图片生成在常用项里，打开写 generate_image.enabled。
+    // 工具与权限：媒体生成在常用项里（omp 19.9 默认开启），关掉再打开，写 media.enabled。
     await page.getByTestId("settings-nav-tools").click();
-    const toggle = page.getByTestId("cfg-generate_image.enabled").getByRole("switch");
-    await expect(toggle).toHaveAttribute("aria-checked", "false", { timeout: 30_000 });
+    const toggle = page.getByTestId("cfg-media.enabled").getByRole("switch");
+    await expect(toggle).toHaveAttribute("aria-checked", "true", { timeout: 30_000 });
     await toggle.click();
     await expect
-      .poll(async () => ((await settings())["generate_image"] as Record<string, unknown> | undefined)?.["enabled"], {
+      .poll(async () => ((await settings())["media"] as Record<string, unknown> | undefined)?.["enabled"], {
+        timeout: 10_000,
+      })
+      .toBe(false);
+    await toggle.click();
+    await expect
+      .poll(async () => ((await settings())["media"] as Record<string, unknown> | undefined)?.["enabled"], {
         timeout: 10_000,
       })
       .toBe(true);

@@ -106,9 +106,10 @@ function metaOf(entry: Record<string, unknown>): CustomModelMeta {
   };
 }
 
-/** 生图模型：写了 runner 接口 `api: openai-images`，或者 `kind: image`（Gemini、Responses 这类对话接口也能生图）。 */
+/** 生图模型：写了 runner 接口 `api: openai-images` / `openrouter-images`，或者 `kind: image`（Gemini、Responses 这类对话接口也能生图）。 */
 function isImageModel(entry: Record<string, unknown>): boolean {
-  return entry["api"] === "openai-images" || entry["kind"] === "image";
+  const api = entry["api"];
+  return api === "openai-images" || api === "openrouter-images" || entry["kind"] === "image";
 }
 
 function modelEntries(value: unknown): CustomProviderInfo["models"] {
@@ -138,8 +139,16 @@ function overrideEntries(value: unknown): ({ id: string } & CustomModelMeta)[] {
   return out;
 }
 
+/** `modelOverrides` 里的各个覆盖项（omp 写的是模型 id → 覆盖项映射；兼容写成数组的形状）。 */
+function overrideRecords(value: unknown): Record<string, unknown>[] {
+  const items = Array.isArray(value) ? value : typeof value === "object" && value !== null ? Object.values(value) : [];
+  return items.filter(
+    (item): item is Record<string, unknown> => typeof item === "object" && item !== null && !Array.isArray(item),
+  );
+}
+
 /**
- * 这个条目有没有模型走 `anthropic-messages`：模型自己写的 `api` 优先，没写的用 provider 这一级的；
+ * 这个条目有没有模型走 `anthropic-messages`：模型自己写的 `api`（含 `modelOverrides.<id>.api`）优先，没写的用 provider 这一级的；
  * 运行时发现模型（`discovery`）或没有模型时看 provider 这一级。
  */
 function sendsAnthropic(entry: Record<string, unknown>): boolean {
@@ -147,6 +156,7 @@ function sendsAnthropic(entry: Record<string, unknown>): boolean {
   const providerApi = entry["api"];
   const models: unknown[] = Array.isArray(entry["models"]) ? entry["models"] : [];
   const discovery = typeof entry["discovery"] === "object" && entry["discovery"] !== null;
+  if (overrideRecords(entry["modelOverrides"]).some((override) => override["api"] === anthropic)) return true;
   if (providerApi === anthropic && (models.length === 0 || discovery)) return true;
   return models.some((model) => {
     const own = typeof model === "object" && model !== null && "api" in model ? model.api : undefined;
@@ -304,12 +314,12 @@ function applyModels(doc: Document, provider: YAMLMap, input: CustomProviderInpu
 
 /**
  * 生图 / 对话（缺省不动）：已经是要的那种就不碰（手写的另一种写法也算）；标成生图写 imageModelField 给的那一项，
- * 改回对话去掉 `api: openai-images` 和 `kind: image`，模型回到 provider 的接口类型。接口类型不能生图时返回 false。
+ * 改回对话去掉 `api: openai-images` / `openrouter-images` 和 `kind: image`，模型回到 provider 的接口类型。接口类型不能生图时返回 false。
  */
 function applyKind(node: YAMLMap, image: boolean | undefined, api: string): boolean {
   if (image === undefined || image === isImageModel(node.toJSON() as Record<string, unknown>)) return true;
   if (!image) {
-    if (node.get("api") === "openai-images") node.delete("api");
+    if (node.get("api") === "openai-images" || node.get("api") === "openrouter-images") node.delete("api");
     if (node.get("kind") === "image") node.delete("kind");
     return true;
   }
@@ -319,19 +329,26 @@ function applyKind(node: YAMLMap, image: boolean | undefined, api: string): bool
   return true;
 }
 
+/** 写 `input` 时保留原数组里除 `text` / `image` 之外的模态（如 `video`、`audio`），`text` 在前、其余按原来的顺序。 */
+function inputModalities(entry: Record<string, unknown>, images: boolean): string[] {
+  const raw = entry["input"];
+  const extras = Array.isArray(raw)
+    ? raw.filter((item): item is string => typeof item === "string" && item !== "text" && item !== "image")
+    : [];
+  return images ? ["text", "image", ...extras] : ["text", ...extras];
+}
+
 /** 只改和文件里现有值不同的项（`input: [ text, image ]` 这类原来的写法不被重排）；null = 去掉这一项。 */
 function applyMeta(doc: Document, node: YAMLMap, meta: CustomModelMeta): void {
-  const current = metaOf(node.toJSON() as Record<string, unknown>);
+  const entry = node.toJSON() as Record<string, unknown>;
+  const current = metaOf(entry);
   const put = (key: string, value: unknown) => {
     if (value === null) node.delete(key);
     else node.set(key, value);
   };
   if (meta.reasoning !== current.reasoning) put("reasoning", meta.reasoning);
   if (meta.images !== current.images)
-    put(
-      "input",
-      meta.images === null ? null : doc.createNode(meta.images ? ["text", "image"] : ["text"], { flow: true }),
-    );
+    put("input", meta.images === null ? null : doc.createNode(inputModalities(entry, meta.images), { flow: true }));
   if (meta.contextWindow !== current.contextWindow) put("contextWindow", meta.contextWindow);
   if (meta.maxTokens !== current.maxTokens) put("maxTokens", meta.maxTokens);
 }

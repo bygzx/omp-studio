@@ -45,10 +45,11 @@ test("纯键盘：Tab 到开关，空格切换，保存后恢复默认图标出�
     const { page } = launched;
     await search(page, "compaction.idleEnabled");
     const toggle = page.getByTestId("cfg-compaction.idleEnabled").getByRole("switch");
+    const initial = await configValue(page, "compaction.idleEnabled");
     await toggle.focus();
     await page.keyboard.press("Space");
     await expect(page.getByTestId("cfg-compaction.idleEnabled-reset")).toBeVisible({ timeout: 10_000 });
-    expect(await configValue(page, "compaction.idleEnabled")).toBe(true);
+    expect(await configValue(page, "compaction.idleEnabled")).toBe(!initial);
   } finally {
     await launched.close();
     await rm(agentDir, { recursive: true, force: true });
@@ -120,10 +121,14 @@ test("只是打开设置页、切分组、搜索、展开编辑器，不会写 o
     // oxlint-disable-next-line eslint/no-restricted-properties -- 断言一段时间内什么都没写：不写的话没有信号可等，只能等过防抖期
     await page.waitForTimeout(2500);
     await expect(page.getByText("正在保存…")).toHaveCount(0);
-    // omp 的配置文件（临时 agent 目录里）只有启动时的两项默认（goal.continuationModes 加上 rpc、startup.setupWizard 关掉），界面操作没有写别的。
+    // 启动默认（goal.continuationModes、setupWizard 和 D1 的 bareExitOnEmptySession/continueShortcuts/predictions）已写完，
+    // 上述界面浏览/切组/展开编辑器操作没有额外写任何配置。
+    await expect
+      .poll(() => readFile(path.join(agentDir, "config.yml"), "utf8").catch(() => ""))
+      .toContain("predictions: false");
     const written = await readFile(path.join(agentDir, "config.yml"), "utf8").catch(() => "");
     expect(written.replace(/\s+/g, " ").trim()).toBe(
-      "goal: continuationModes: - interactive - rpc startup: setupWizard: false",
+      "goal: continuationModes: - interactive - rpc startup: setupWizard: false input: bareExitOnEmptySession: false continueShortcuts: [] composer: predictions: false",
     );
   } finally {
     await launched.close();
@@ -144,8 +149,8 @@ test("自定义下拉：键盘 ↑↓ 选择、首字母跳转、Esc 只关弹�
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Enter");
     await expect(page.getByRole("listbox")).toHaveCount(0);
-    // omp 默认 hashline，弹层从当前值开始：下移一项是 patch。
-    await expect.poll(() => configValue(page, "edit.mode"), { timeout: 10_000 }).toBe("patch");
+    // omp 19.9.2 默认 sloppy，弹层从当前值开始：下移一项是 magic。
+    await expect.poll(() => configValue(page, "edit.mode"), { timeout: 10_000 }).toBe("magic");
     // 首字母跳转到 replace；Esc 关掉弹层但没有退出设置页。
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("r");

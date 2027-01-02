@@ -4,25 +4,18 @@
 // 以及磁盘上的 btw-history/entry-*.json（同一次录制的原文）。
 import { describe, expect, it } from "vitest";
 import type { BtwHistoryRecord } from "../src/shared/btw.ts";
-import { applyBtwEvent } from "../src/shared/btw.ts";
 import { applyMessage, createDocument } from "../src/shared/tsp/document.ts";
 import { findMessageTarget, hasBlockingPanel } from "../src/shared/tsp/gate.ts";
 import {
   btwButtonEvent,
-  btwEventsFor,
-  btwFillEvent,
-  btwSelectEvent,
   btwStatusFromMeta,
   btwViewRunning,
   findBtwView,
   findBtwNotes,
-  isBtwHiddenNode,
-  isProvisionalBtwId,
-  mergeBtwDisk,
+  isBtwNode,
   normalizeBtwQuestion,
   parseBtwEntry,
   resolveViewRecordId,
-  viewToRecord,
   type BtwView,
 } from "../src/shared/tsp/btw.ts";
 import { loadTspFixture, recordedUserEvents, tspDocMessages } from "./tsp-fixtures.ts";
@@ -58,7 +51,7 @@ function replay(name: string): { steps: Step[]; events: Record<string, unknown>[
     steps.push({
       userEvents: seenEvents,
       view: findBtwView(doc),
-      overlayParent: nodes.find((node) => node.k === "overlay" && isBtwHiddenNode(node))?.parent ?? null,
+      overlayParent: nodes.find((node) => node.k === "overlay" && isBtwNode(node))?.parent ?? null,
       userMessages: nodes.filter((node) => node.p["role"] === "omp.user").map((node) => JSON.stringify(node.p)),
       target: findMessageTarget(doc),
       blocking: hasBlockingPanel(doc),
@@ -78,13 +71,15 @@ function lastViewOf(steps: readonly Step[], question: string): BtwView {
 }
 
 describe("弹窗节点（btw.jsonl，omp 18.12.5）", () => {
-  it("旁路提问弹窗和 omp 19 的便签（展开、被点中、收起）都不画；别的弹窗不算", () => {
-    expect(isBtwHiddenNode({ p: { role: "omp.overlay.btwHistory" } })).toBe(true);
-    for (const role of ["omp.btw.note", "omp.btw.note.active", "omp.btw.note.folded"])
-      expect(isBtwHiddenNode({ p: { role } })).toBe(true);
-    expect(isBtwHiddenNode({ p: { role: "omp.overlay.jobs" } })).toBe(false);
-    expect(isBtwHiddenNode({ p: { role: "omp.btw.note.turn" } })).toBe(false);
-    expect(isBtwHiddenNode({ p: {} })).toBe(false);
+  it("isBtwNode：识别旁路 overlay、旧便签和 aside 卡根节点，不误判其它节点", () => {
+    expect(isBtwNode({ p: { role: "omp.overlay.btwHistory" } })).toBe(true);
+    expect(isBtwNode({ p: { role: "omp.btw.note" } })).toBe(true);
+    expect(isBtwNode({ p: { role: "omp.btw.note.folded" } })).toBe(true);
+    expect(isBtwNode({ p: { role: "omp.btw.aside" } })).toBe(true);
+    expect(isBtwNode({ p: { role: "omp.btw.aside.answer" } })).toBe(true);
+    expect(isBtwNode({ p: { role: "omp.btw.note.turn" } })).toBe(false);
+    expect(isBtwNode({ p: { role: "omp.overlay.jobs" } })).toBe(false);
+    expect(isBtwNode({ p: {} })).toBe(false);
   });
 
   it("提问时 main 里什么也不加（没有 omp.user / 排队），弹窗只在 layer 里；输入框照常是发送目标", () => {
@@ -155,18 +150,14 @@ describe("弹窗节点（btw.jsonl，omp 18.12.5）", () => {
 
 describe("驱动弹窗的事件和录制逐字相同", () => {
   const select = pong.events.find((event) => event["ev"] === "select")!;
-  const edit = pong.events.find((event) => event["ev"] === "edit")!;
   const actions = pong.events.filter((event) => event["ev"] === "action");
 
-  it("select：裸 /btw 打开历史后选第二个话题，item 是 item 节点的完整 id", () => {
+  it("历史列表有两个话题，选中前默认是当前新话题（ping）", () => {
     const history = pong.steps.findLast(
       (step) => step.userEvents === pong.events.indexOf(select) && step.view?.list,
     )!.view!;
     expect(history.list!.items).toHaveLength(2);
-    const target = history.list!.items[1]!;
-    expect(btwSelectEvent(history, target.recordId)).toEqual(select);
-    expect(btwSelectEvent(history, "nope")).toBeNull();
-    // 选中之前 selected 是新的那个（ping）。
+    expect(history.list!.items.map((item) => item.recordId)).toContain(history.list!.selected);
     expect(history.turns[0]!.question).toBe("Reply with exactly the word: ping");
   });
 
@@ -183,7 +174,6 @@ describe("驱动弹窗的事件和录制逐字相同", () => {
     const followIndex = pong.events.findIndex((event) => event["act"] === "follow-up");
     const composing = pong.steps.find((step) => step.userEvents === followIndex + 1 && step.view?.composer)!.view!;
     expect(composing.composer).toMatchObject({ text: "" });
-    expect(btwFillEvent(composing, "Say gamma")).toEqual(edit);
     expect(btwButtonEvent(composing, "send")).toEqual(actions.find((event) => event["act"] === "send"));
     const asked = pong.steps.find(
       (step) => step.view?.turns.length === 2 && step.view.turns[1]!.question === "Say gamma",
@@ -240,31 +230,13 @@ describe("状态词和失败（btw-error.jsonl，无效 API key）", () => {
       ["question", "error"],
       ["followUp", "error"],
     ]);
-    const record = viewToRecord(view, "t1", undefined, 1000)!;
-    expect(record.status).toBe("error");
-    expect(record.error).toMatch(/401/);
-    expect(record.followUps).toHaveLength(1);
-    expect(record.followUps![0]).toMatchObject({ question: "again", status: "error" });
+    expect(view.turns[0]!.error).toMatch(/401/);
+    expect(view.turns[1]).toMatchObject({ kind: "followUp", question: "again", status: "error" });
+    expect(view.turns[1]!.error).toMatch(/401/);
   });
 });
 
-describe("弹窗 → 记录 → 事件", () => {
-  it("viewToRecord：保留已有记录的创建时间和 leafId，内容没变时 updatedAt 不动", () => {
-    const view = lastViewOf(pong.steps, "Reply with exactly the word: ping");
-    const first = viewToRecord(view, "r1", undefined, 1000)!;
-    expect(first).toMatchObject({
-      id: "r1",
-      leafId: null,
-      question: "Reply with exactly the word: ping",
-      answer: "ping",
-      status: "complete",
-      createdAt: 1000,
-      updatedAt: 1000,
-    });
-    const again = viewToRecord(view, "r1", { ...first, leafId: "leaf" }, 5000)!;
-    expect(again).toMatchObject({ createdAt: 1000, updatedAt: 1000, leafId: "leaf" });
-  });
-
+describe("视图 id 解析与问题文字规整", () => {
   it("resolveViewRecordId：有 list 用选中项的 id；只有一个话题时按第一问找最新的同问话题", () => {
     const single = pong.steps.find(
       (step) => step.view?.list === null && step.view?.turns[0]?.question === "Reply with exactly the word: pong",
@@ -282,27 +254,6 @@ describe("弹窗 → 记录 → 事件", () => {
     expect(resolveViewRecordId(single, [])).toBeNull();
     const withList = pong.steps.find((step) => step.view?.list)!.view!;
     expect(resolveViewRecordId(withList, [])).toBe(withList.list!.selected);
-  });
-
-  it("btwEventsFor：新记录 → record；答案只是追加 → delta；别的变化 → record；没变 → 无事件；投影始终和记录一致", () => {
-    const views = pong.steps
-      .map((step) => step.view)
-      .filter((view): view is BtwView => view?.turns[0]?.question === "Write a 400 word essay about trees.");
-    let mirror: readonly BtwHistoryRecord[] = [];
-    let previous: BtwHistoryRecord | undefined;
-    const kinds = new Set<string>();
-    for (const view of views) {
-      const record = viewToRecord(view, "essay", previous, 1000 + kinds.size)!;
-      for (const event of btwEventsFor(previous, record)) {
-        kinds.add(event.type);
-        mirror = applyBtwEvent(mirror, event);
-      }
-      expect(mirror[0]!.answer).toBe(record.answer);
-      expect(mirror[0]!.status).toBe(record.status);
-      previous = record;
-    }
-    expect([...kinds].sort()).toEqual(["delta", "record"]);
-    expect(btwEventsFor(previous, previous!)).toEqual([]);
   });
 
   it("normalizeBtwQuestion：空白折叠、去首尾", () => {
@@ -334,53 +285,6 @@ describe("磁盘上的 btw-history", () => {
     expect(parseBtwEntry(JSON.stringify({ ...JSON.parse(ENTRY_PING), status: "weird" }))).toBeNull();
     expect(parseBtwEntry(JSON.stringify({ ...JSON.parse(ENTRY_PING), id: "" }))).toBeNull();
     expect(parseBtwEntry(JSON.stringify({ ...JSON.parse(ENTRY_PING), followUps: [{}] }))).toBeNull();
-  });
-
-  it("mergeBtwDisk：临时 id 的记录按第一问换成磁盘上的真 id；磁盘的记录补进来，从新到旧", () => {
-    const disk = [parseBtwEntry(ENTRY_PONG)!, parseBtwEntry(ENTRY_PING)!];
-    const live: BtwHistoryRecord = {
-      id: "live:1",
-      leafId: null,
-      question: "Reply with exactly the word: ping",
-      answer: "ping",
-      status: "complete",
-      createdAt: 1792607801000,
-      updatedAt: 1792607801500,
-    };
-    const merged = mergeBtwDisk([live], disk);
-    expect(merged.remap.get("live:1")).toBe("15af3d67d7b7f9ff");
-    expect(merged.records.map((record) => record.id)).toEqual(["15af3d67d7b7f9ff", "15af3d5a2937f9fd"]);
-    expect(merged.records[0]).toEqual(disk[1]);
-    expect(merged.records.some((record) => isProvisionalBtwId(record.id))).toBe(false);
-  });
-
-  it("mergeBtwDisk：镜像里还在回答的以镜像为准（借磁盘的创建时间和 leafId）；磁盘上写着 running 又没人在跑 → interrupted", () => {
-    const ping = parseBtwEntry(ENTRY_PING)!;
-    const diskRunning: BtwHistoryRecord = { ...ping, answer: "", status: "running" };
-    const live: BtwHistoryRecord = { ...ping, answer: "pi", status: "running", leafId: null, createdAt: 5 };
-    expect(mergeBtwDisk([live], [diskRunning]).records).toEqual([
-      { ...live, createdAt: ping.createdAt, leafId: ping.leafId },
-    ]);
-    expect(mergeBtwDisk([], [diskRunning]).records[0]!.status).toBe("interrupted");
-    const orphanFollowUp = mergeBtwDisk(
-      [],
-      [{ ...ping, followUps: [{ question: "q", answer: "", status: "running", createdAt: 1, updatedAt: 1 }] }],
-    );
-    expect(orphanFollowUp.records[0]!.followUps![0]!.status).toBe("interrupted");
-  });
-
-  it("mergeBtwDisk：谁的问答多以谁为准——镜像多一问（磁盘还没写追问）用镜像，磁盘多一问（终端里追问过）用磁盘", () => {
-    const pong = parseBtwEntry(ENTRY_PONG)!;
-    const { followUps: _followUps, ...bare } = pong;
-    expect(mergeBtwDisk([pong], [bare]).records[0]!.followUps).toHaveLength(1);
-    expect(mergeBtwDisk([bare], [pong]).records[0]!.followUps).toHaveLength(1);
-    expect(mergeBtwDisk([bare], [pong]).records[0]).toEqual(pong);
-  });
-
-  it("mergeBtwDisk：镜像里已结束、磁盘上还是 running（磁盘落后一拍）→ 以镜像为准，不标 interrupted", () => {
-    const ping = parseBtwEntry(ENTRY_PING)!;
-    const merged = mergeBtwDisk([ping], [{ ...ping, answer: "", status: "running" }]);
-    expect(merged.records[0]).toMatchObject({ status: "complete", answer: "ping" });
   });
 });
 
@@ -426,20 +330,7 @@ describe("便签（btw-19.jsonl，omp 19.0.1）", () => {
     ]);
   });
 
-  it("对便签发 btw-stop 后最新一问是 cancelled；viewToRecord 保留镜像里更早一问已收尾的状态", () => {
+  it("取消便签上最新一问后最新状态词是 cancelled", () => {
     expect(final[2]!.turns[0]).toMatchObject({ status: "cancelled" });
-    const base: BtwHistoryRecord = {
-      id: "t",
-      leafId: "leaf",
-      question: "Reply with exactly the word: pong",
-      answer: "pong",
-      status: "cancelled",
-      createdAt: 1,
-      updatedAt: 1,
-    };
-    expect(viewToRecord(final[0]!, "t", base, 2)).toMatchObject({
-      status: "cancelled",
-      followUps: [{ status: "complete" }],
-    });
   });
 });

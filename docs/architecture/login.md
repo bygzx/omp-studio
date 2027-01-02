@@ -92,7 +92,7 @@ omp-studio 的做法（`src/main/omp-config/model-defaults.ts`）：
 omp 的角色（读源码 omp 18.12.6 `packages/coding-agent/src/config/model-roles.ts` 的 `MODEL_ROLES`，没逐个实测）分两类：对话角色 default、smol、slow、vision、plan、commit、tiny、memory、task、advisor、widget（tiny、memory 也收 tiny 类小模型）；特定能力的角色 image、web、speech、dictation、judge（judge 也收 tiny 和对话模型）。`modelRoles` 里别的名字是自定义角色，当对话角色。设置 → 模型按这两组列全部角色，模型选择对话框的角色范围只列对话角色。
 
 - 对话模型来自服务进程的 `get_available_models`（受 `enabledModels` 限制）。别的类别 RPC 里没有，要跑 `omp models --kind all --json`（`listRunnerModels`，`src/main/ipc/account-handlers.ts`，解析在 `src/shared/omp-output/models.ts`，只留 `kind` 不是 `chat` 的）。实测（omp 18.12.6，2026-10-22，临时 agent 目录、没有凭据）：stdout 一行 `{"models":[{provider,kind,id,selector,name,...}]}`，按 provider、id 排好；`kind` 有 chat、tiny、search、image、tts、stt、judge 等；没登录也列出 `web/*` 搜索服务和 `local/*` 的 tiny、语音模型；`models.yml` 校验警告写 stderr，不混进 JSON。这条命令会联网刷新没缓存的 provider 目录，所以渲染进程打开模型页或角色 / 备用链编辑器时读一次、留缓存，读不到只影响特定能力那组的候选。
-- **omp 打印完整份列表后进程可能不退出**（issue #22）：扩展留下定时器（推测连接等同理）时，`omp models` 打完 JSON 也不退出。用户机器上（omp 18.22.2）加 `--no-extensions` 马上结束，那台机器多装了 omp-wechat 扩展。实测（omp 19.0.1，2026-11-20）：临时 agent 目录、项目里放一个只有 `setInterval` 的扩展（`.omp/extensions/*.ts`），`omp models --kind all --json` 25 秒后仍没退出，stdout 已是完整的 83 KB JSON；加 `--no-extensions` 0.6 秒退出。等退出要等满 60 秒超时，所以 `listRunnerModels` 给 `runCommand` 传 `stdoutComplete`（`usage-service.ts` 的 `isCompleteJsonObject`）：stdout 收齐一份完整 JSON 对象就算完，结束进程树、按成功返回；同一个场景下它 0.5 秒返回，没有留下 omp 进程。
+- **omp 打印完整份列表后进程可能不退出**（issue #22）：扩展留下定时器（推测连接等同理）时，`omp models` 打完 JSON 也不退出。用户机器上（omp 18.22.2）加 `--no-extensions` 马上结束，那台机器多装了 omp-wechat 扩展。实测（omp 19.0.1，2026-11-20）：临时 agent 目录、项目里放一个只有 `setInterval` 的扩展（`.omp/extensions/*.ts`），`omp models --kind all --json` 25 秒后仍没退出，stdout 已是完整的 83 KB JSON；加 `--no-extensions` 0.6 秒退出。等退出要等满 60 秒超时，所以 `listRunnerModels` 给 `runCommand` 传 `stdoutComplete`（`usage-service.ts` 的 `isCompleteJsonObject`）：stdout 收齐一份完整 JSON 对象就算完，结束进程树、等根子进程退出回收后按成功返回；同一个场景下它 0.5 秒返回，没有留下 omp 进程。`runCommand` 的 `stdoutComplete`、超时、输出超限和取消四条主动结束路径都在发出进程树终止信号、等根子进程退出（有兜底超时）后才兑现 promise，不把尚未结束的子进程留给调用方或进程退出收尾。
 - 候选按角色筛（`src/renderer/src/features/settings/role-options.ts`）：角色 → 能用的类别（`composer/model-groups.ts` 的 `roleKinds`）→ 那些类别的模型。`retry.fallbackChains` 的 key 可以是角色（按角色筛）、`provider/model`（按它的类别）、`provider/*`（按那个 provider 的全部类别）；认不出的当对话模型。设置页角色表和 `modelRoles` / `retry.fallbackChains` 的"编辑…"对话框用同一份候选。
 - 备用模型（`retry.fallbackChains.<角色>`）是请求出错时依次换用的列表，和 `modelRoles` 值里逗号分开的多个选择器（"第一个能用的"，omp 文档 `docs/models.md`）不是一回事。omp 默认是空对象；移除一个角色的最后一个备用模型时整条 key 去掉，不留空列表。
 - **备用模型的思考强度**（读 omp 18.12.6 文档 `settings.md`、`advisor-watchdog.md`，2026-10-23；没实测）：条目可带 `:<档位>` 后缀（文档例 `anthropic/claude-sonnet-4-5:medium`），没后缀的沿用出错那一轮的思考强度；非对话模型不用对话的思考预算。所以模型页给每个备用模型一个思考强度下拉（`ChainLevel.tsx`，档位来源 `thinkingLevelOptions`），写回 `provider/model:档位`，"沿用当前"去掉后缀；解析用 `role-value.ts` 的 `splitRoleValue` / `joinRoleValue`；去重按去掉后缀的选择器比。`provider/*` 条目、不支持思考的模型没有下拉。e2e：`test/e2e/model-picker.e2e.ts`。
@@ -102,13 +102,21 @@ omp 的角色（读源码 omp 18.12.6 `packages/coding-agent/src/config/model-ro
 
 没有真实账号可登录，下面都没跑过真实 OAuth：`open_url` 之后 `input` 的实际时机、取消时关闭服务进程后 `login` 应答的形状、secret 提示被拒的错误文案（所以"改走应用内登录"按关键词判断，可能漏）。provider 列表来自 omp 18.12.1（`get_login_providers`，隔离的临时 agent 目录，全部未登录）。应用内登录的实测和没实测的部分见下一节。
 
+## provider 登录方式分类与 Cloudflare 多步登录（loginKind）
+
+`src/shared/provider-login.ts` 的 `loginKind(providerId)` 决定设置页给哪种入口（与 `acceptsApiKey` 配合）：
+
+- `api-key`（`apiKeyLogin`）：如 `lm-studio`（`providerKeyEnv` 取 `LM_STUDIO_API_KEY`，可用 `.env` 行或凭据库存取）、`zai` 等直接粘贴 API key 的 provider。
+- `terminal`（`terminalLogin`）：`github-copilot`、`alibaba-coding-plan`、`alibaba-token-plan`、`perplexity`、`snowflake`、`kiro`、`antigravity-cli`、`otari`（`otari` 登录前置 region 选择，RPC `login` 会失败一次，统一走交互式终端登录，不进 `api-key`）。
+- `oauth`（其余）：走 RPC `login` 多步事件（`open_url`、`input` 等）。**Cloudflare 两个内置 provider（`cloudflare-ai-gateway`、`cloudflare-workers-ai`）归 `oauth` 多步登录，不算裸 `api-key`**：实测 omp 19.9.2 `cloudflare-ai-gateway` 依次发 3 个 `input`（token/API key → account ID → gateway ID），`cloudflare-workers-ai` 发 2 个 `input`（token → account ID）。因为只填裸 key 缺 accountId 必失败，`acceptsApiKey` 对这两个 id 返回 `false`（不画“设置 API key”裸 key 按钮），后端 `accountHandlers.saveApiKey` 也显式拒绝这两个 id 的裸 key 写入（不落 `.env` 也不 fallback 到 `omp auth import`）；它们的 env 变量名仍留在 `keyEnvTable` 供 `isProviderKeyEnv` 保护 `.env` 既有变量不被误删。
+
 ## 应用内登录（终端类 provider）
 
 实现：`src/main/login/terminal-login.ts`（逻辑，不 import electron）、`terminal-login-instance.ts`（单例、Electron 接线）、`src/shared/tsp/login-flow.ts`（从文档判断结果）；界面 `features/settings/TerminalLoginBody.tsx` + `ProviderFlowDialog.tsx`。实测 omp 18.12.6，2026-10-23。
 
 ### 为什么要一个临时 omp
 
-`github-copilot`、`alibaba-coding-plan`、`alibaba-token-plan`、`perplexity`、`snowflake`、`lm-studio`、`kiro` 的登录要多步交互（企业域名、区域、设备码、选登录方式……），rpc-ui 的 `login` 直接以 "requires interactive prompts which are not supported in RPC mode" 拒绝，只有交互式 omp 的 `/login <provider>` 走得完。所以应用起一个临时交互式 omp（和任务同一套 TSP：握手、文档、关进程树），发 `/login <provider>`，用过程区的渲染器画 omp 自己的登录窗，结果出来就关进程。
+`github-copilot`、`alibaba-coding-plan`、`alibaba-token-plan`、`perplexity`、`snowflake`、`kiro` 的登录要多步交互（企业域名、区域、设备码、选登录方式……），rpc-ui 的 `login` 直接以 "requires interactive prompts which are not supported in RPC mode" 拒绝，只有交互式 omp 的 `/login <provider>` 走得完。所以应用起一个临时交互式 omp（和任务同一套 TSP：握手、文档、关进程树），发 `/login <provider>`，用过程区的渲染器画 omp 自己的登录窗，结果出来就关进程。`lm-studio` 走 `api-key` 入口不在此列；`otari`（前置 region 选择）与 `antigravity-cli`（见下）走这里。
 
 `antigravity-cli`（反重力，issue #24）也走这里。实测 omp 19.1.1，用临时 agent 目录：rpc-ui 里先弹一个要输入 "yes" 的风险确认（`input`），接着 `open_url`，然后 omp 用 secret 提示要授权码，RPC 拒绝 secret 提示，omp 把原因吞成 "Antigravity CLI sign-in failed; try signing in again"。表现是浏览器打开了、登录马上失败，原因里也没有 `secret`/`terminal`，触发不了上面的兜底。交互式 omp 里：先是带输入框的风险确认（输入 yes 再 Continue；直接 Continue 是 "Login cancelled"），然后是带 "Open sign-in page" / "Copy" 的粘贴授权码窗。
 
@@ -148,7 +156,7 @@ omp 的角色（读源码 omp 18.12.6 `packages/coding-agent/src/config/model-ro
 
 ### 没实测的
 
-- 成功帧（见上）、`perplexity` / `snowflake` / `lm-studio` / `alibaba-*` 第一屏之后的步骤；omp 在设备码页是否自己也开系统浏览器（源码里登录窗第四个构造参数 `hm` 在 `showAuth` 时被调用 [推测：就是开浏览器]）——开了的话用户点 `Open sign-in page` 会多开一次，无害。
+- 成功帧（见上）、`perplexity` / `snowflake` / `alibaba-*` / `otari` 第一屏之后的步骤；omp 在设备码页是否自己也开系统浏览器（源码里登录窗第四个构造参数 `hm` 在 `showAuth` 时被调用 [推测：就是开浏览器]）——开了的话用户点 `Open sign-in page` 会多开一次，无害。
 - 渲染进程重载时旧登录进程的清理（见上，没有自动结束）。
 
 ## API key 不进进程环境

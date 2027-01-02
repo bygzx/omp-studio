@@ -127,11 +127,14 @@ export function matchesTurnTitle(footer: TspTurnFooter, ompTitle: unknown): bool
 export function withTurnDetails(title: string, footer: TspTurnFooter | null): string {
   if (footer === null) return title;
   const lines = [title];
-  const rate = cacheHitRate({
-    input: footer.input - footer.cacheWrite,
-    cacheRead: footer.cacheRead,
-    cacheWrite: footer.cacheWrite,
-  });
+  const rate =
+    footer.cacheReadMissing === true || footer.cacheReadPartial === true
+      ? null
+      : cacheHitRate({
+          input: footer.input - footer.cacheWrite,
+          cacheRead: footer.cacheRead,
+          cacheWrite: footer.cacheWrite,
+        });
   if (rate !== null) lines.push(`Cache hit rate ${formatPercent(rate * 100)}%`);
   if (footer.completedAt !== null) lines.push(`Finished ${formatFinishedAt(footer.completedAt)}`);
   return lines.join("\n");

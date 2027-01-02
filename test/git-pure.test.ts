@@ -105,4 +105,33 @@ describe("runCommand stdoutComplete（issue #22：omp 打印完结果不退出�
     expect(result.code).toBe(0);
     expect(JSON.parse(result.stdout.toString())).toEqual({ models: [{ id: "a" }, { id: "b" }] });
   });
+
+  it("stdoutComplete 返回时子进程本身已经退出被回收，不留孤儿进程", async () => {
+    const code = "process.stdout.write(JSON.stringify({ pid: process.pid }) + '\\n');setInterval(()=>{},1000)";
+    const result = await runCommand(process.execPath, ["-e", code], {
+      cwd: process.cwd(),
+      timeoutMs: 20_000,
+      stdoutComplete: isCompleteJsonObject,
+    });
+    expect(result.code).toBe(0);
+    const childPid = (JSON.parse(result.stdout.toString()) as { pid: number }).pid;
+    const stateOf = () => {
+      try {
+        process.kill(childPid, 0);
+        return "alive";
+      } catch (error) {
+        return (error as NodeJS.ErrnoException).code;
+      }
+    };
+    try {
+      // 不轮询：runCommand 兑现的同一刻终止与回收就应当已完成（否则 vitest 立即回收 worker 或应用退出时异步杀进程会漏跑）。
+      expect(stateOf()).toBe("ESRCH");
+    } finally {
+      try {
+        process.kill(childPid, "SIGKILL");
+      } catch {
+        // 已退出时忽略，保证测试失败路径也不留孤儿
+      }
+    }
+  });
 });

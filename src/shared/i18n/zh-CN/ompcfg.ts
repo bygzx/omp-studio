@@ -29,9 +29,17 @@ export const ompcfg = {
   "generate_image.enabled.desc": "让模型能生成和编辑图片；用哪个模型在 模型角色 → Image 里选",
   "media.enabled.label": "媒体生成",
   "media.enabled.desc":
-    "允许在 eval 中使用图片、语音与转写、音频、视频、3D 模型和托管媒体任务（可用动作取决于本地模型和 provider 登录）",
+    "允许在 eval 中使用图片、语音与转写、音频、视频、3D 模型和托管媒体任务（可用动作取决于本地模型和 provider 登录）；生图、语音合成、语音转写分别用 模型角色 → Image / Speech / Dictation 里选的模型",
+  "marketplace.autoUpdate.label": "插件市场自动更新",
+  "marketplace.autoUpdate.desc": "启动时检查插件市场更新：off 不检查，notify 只提示，auto 自动安装（默认 notify）",
+  "title.icons.label": "会话标题图标",
+  "title.icons.desc":
+    "生成的标题或 /rename 标题开头带的图标与短代码：nf+emoji、emoji 或 boring（纯文字），默认 nf+emoji；studio 按原样显示标题，侧栏里会看到 emoji 和大写代码前缀",
   "steeringMode.label": "插话的处理方式",
   "steeringMode.desc": "",
+  "steeringTarget.label": "运行中消息的发送目标",
+  "steeringTarget.desc":
+    "steer：运行中发的普通消息交给 main agent（插话或排队）；aside：开一个旁支对话立刻回答，答案画在对话中的旁支卡里，不直接插进 main agent。默认 steer，建议保持；选 aside 后 studio 运行中发的普通消息会变成旁支卡",
   "followUpMode.label": "稍后消息的处理方式",
   "followUpMode.desc": "",
   "interruptMode.label": "插话何时打断工具",
@@ -133,8 +141,29 @@ export const ompcfg = {
   "retry.waitForUsageReset.label": "额度用尽时等到重置",
   "retry.waitForUsageReset.desc": "服务商告知额度重置时间时一直等，而不是马上失败；无人值守时建议关闭",
 
+  "input.bareExitOnEmptySession.label": "空会话直接退出",
+  "input.bareExitOnEmptySession.desc":
+    "默认开启；首条消息前发送 exit、quit 或 q（不区分大小写）会直接退出 omp，而不是发给模型。建议关闭，避免误发 q 退出",
+  "input.continueShortcuts.label": "继续快捷词",
+  "input.continueShortcuts.desc":
+    '字符串数组（输入一个词后回车添加），默认 [".", "c"]；发送内容恰好是其中一项时不发给模型，而是继续或打断当前回合。清空数组即全部按普通消息发送',
+  "input.bareSlashCommands.label": "裸斜杠命令",
+  "input.bareSlashCommands.desc":
+    "默认关闭；开启后，发送不带 / 的命令名（如 model、compact）会执行对应斜杠命令而不发给模型；会话已有消息时需连按两次回车确认",
+  "input.confirmInterrupt.label": "停止回合前确认",
+  "input.confirmInterrupt.desc":
+    "默认关闭；开启后，运行中按 Esc 停止 main agent 回合会先询问确认（停止按钮仍直接停止）",
+  "composer.predictions.label": "输入预测",
+  "composer.predictions.desc":
+    "默认开启；每轮完成后额外发一次模型请求预测你的下一条消息，计费按额外请求计算。预测灰字显示在终端输入框，studio 不显示，建议关闭",
+  "composer.predictionAlternatives.label": "预测候选",
+  "composer.predictionAlternatives.desc":
+    "开启后一次请求最多返回 4 条候选预测（输出 token 略多）；仅在输入预测开启时生效",
+  "composer.predictionTimeoutMs.label": "预测超时（毫秒）",
+  "composer.predictionTimeoutMs.desc": "等待预测的时间，超时后不再显示；慢服务商可调大；仅在输入预测开启时生效",
+
   "autoResume.label": "自动恢复上一个会话",
-  "autoResume.desc": "只影响在终端里启动的 omp",
+  "autoResume.desc": "默认关闭；开启后新任务可能自动恢复当前目录最近的会话，多任务并行时容易串到别的会话",
 
   // omp 设置键第一段的分组名（设置页里“其他”等分组下的折叠小组标题）。
   "prefix.auth": "认证",
@@ -256,6 +285,14 @@ export const ompcfg = {
   "opt.unset": "未设置",
   "steeringMode.opt.all": "全部",
   "steeringMode.opt.one-at-a-time": "一次一条",
+  "steeringTarget.opt.steer": "插话/排队",
+  "steeringTarget.opt.aside": "旁支对话（aside）",
+  "marketplace.autoUpdate.opt.off": "不检查",
+  "marketplace.autoUpdate.opt.notify": "只提示",
+  "marketplace.autoUpdate.opt.auto": "自动更新",
+  "title.icons.opt.nf+emoji": "Nerd Font 图标 + emoji",
+  "title.icons.opt.emoji": "只用 emoji",
+  "title.icons.opt.boring": "纯文字",
   "followUpMode.opt.all": "全部",
   "followUpMode.opt.one-at-a-time": "一次一条",
   "interruptMode.opt.immediate": "立即",

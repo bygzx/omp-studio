@@ -48,31 +48,35 @@
 2. **行为实测**（真实模型，临时目录）：`bash.enabled=false` 后模型没有 bash 工具（`tool_execution_start` 一次都没有，true 时有）；`todo.enabled=false` 同样没有 `todo` 工具；`hideThinkingBlock=true` 和 `omitThinking=true` 时 `thinking_start/delta/end` 事件照常到达（所以 `hideThinkingBlock` 只是 TUI 的显示开关，omp-studio 自己决定怎么显示思考；`omitThinking` 的作用是模型侧，保留）；**运行中改 `config.yml` 不会发任何事件，但 `get_state` 马上反映**（`omp config set compaction.enabled false` 后 `autoCompactionEnabled` 变 false），所以改完设置不用重启任务（omp 文档"Live file changes"确认）。`plan.defaultOnStartup: true` 在 rpc-ui 下被忽略：RPC 没有进入 plan 模式的命令（`/plan` 会被当成普通文本交给模型），`get_state` 里也没有 plan 字段（实测 18.12.1）。
 3. **文档依据**：启动面没变化的项里，大量是只在一轮对话里才起作用的运行时行为（`retry.*`、`compaction.*` 的阈值、`tools.approvalMode`、`edit.*`、`bash.*`、`read.*`、`lsp.*`、`providers.*`、`tier.*`、温度等采样参数、`advisor.*`、`mnemopi.*`/`hindsight.*` 记忆等），按 `omp://settings.md`、`models.md`、各工具文档判定为有效并保留；这类项没有逐个发真实请求验证。
 
-### 隐藏的项（78 项，只在终端界面里有意义）
+### 隐藏的项
+
+当前隐藏集合以 `src/shared/ui/config-groups.ts` 为准；下表说明主要隐藏前缀的理由（`input` 的 4 个输入拦截键、`composer.predictions` 系列、`autoResume`、`title.icons` 已按 TSP 核对拆出放出，见下）。
 
 | 键（前缀） | 为什么没用 |
 |---|---|
-| `theme.*`、`symbolPreset`、`colorBlindMode`、`statusLine.*`（含 `leftSegments`/`rightSegments`/`segmentOptions`）、`showHardwareCursor` | TUI 的配色、符号、状态栏、光标；rpc-ui 不渲染（差分实测无变化，描述都是 TUI） |
-| `tui.*`（含 `tui.vimMode`、`tui.maxInline*`）、`display.*`（`display.usage.enabled` / `display.usage.items` 除外，见 TSP 核对）、`terminal.*` | 终端渲染、鼠标、超链接、标题栏、进度条、内联图片等 |
-| `composer.*` | TUI 输入框的形状、token 速率、被清空草稿的回溯、"预测下一条"灰字；omp-studio 有自己的输入框 |
-| `input.*`、`doubleEscapeAction`、`treeFilterMode`、`autocompleteMaxVisible`、`spelling.*`、`emojiAutocomplete`、`paste.*` | TUI 编辑器的键位和自动补全 |
-| `startup.*`、`update.channel`、`marketplace.autoUpdate`、`setupVersion`、`autoResume` | 交互式启动时的闪屏、更新检查、引导；rpc-ui 由 omp-studio 自己管会话和更新（`autoResume` 是"续上当前目录最近会话"，omp-studio 总是显式打开会话） |
-| `title.icons`、`task.showResolvedModelBadge`、`goal.statusInFooter`、`git.enabled` | TUI 标题图标、子代理徽标、页脚、git 状态栏 |
+| `theme.*`、`symbolPreset`、`colorBlindMode`、`statusLine.*`（含 `leftSegments`/`rightSegments`/`segmentOptions`）、`showHardwareCursor` | TUI 的配色、符号、状态栏、光标 |
+| `tui.*`（含 `tui.vimMode`、`tui.maxInline*`）、`display.*`（`display.usage.enabled` / `display.usage.items` 除外，见 TSP 核对）、`terminal.*`（`terminal.programStatus` 隐藏原因见下） | 终端渲染、鼠标、超链接、标题栏、进度条、内联图片等 |
+| 其余 `composer.*`（`composer.tokenRate` 等） | TUI 输入框的形状、token 速率等外观；`composer.predictions` 系列见下方放出说明 |
+| 其余 `input.*`、`doubleEscapeAction`、`treeFilterMode`、`autocompleteMaxVisible`、`spelling.*`、`emojiAutocomplete`、`paste.*` | TUI 编辑器光标移动、自动补全与粘贴外观；4 个输入拦截键见下方放出说明 |
+| `startup.*`（除启动默认另管的 `startup.setupWizard` 外）、`update.channel`、`setupVersion` | 交互式启动时的闪屏、更新检查与引导标记；会话恢复相关的 `autoResume` 已放出 |
+| `task.showResolvedModelBadge`、`goal.statusInFooter`、`git.enabled` | TUI 子代理徽标、页脚、git 状态栏；`title.icons` 已放出到 Subagent 与规划组（`agents`） |
 
-"未能确认、保留显示"：`power.sleepPrevention`、`loop.*`、`magicKeywords.*`、`stt.*`、`speech.*`、`tts.*`、`live.*`、`collab.*`、`share.*`、`stream.*`。差分实测无变化，但描述不是纯终端界面，可能在 rpc-ui 的某些命令（`live_start`、`/share` 等）里起作用，没有逐个实测，按"认不出的不隐藏"保留。
+"未能确认、保留显示"：`power.sleepPrevention`、`loop.*`、`magicKeywords.*`、`stt.*`、`speech.*`、`tts.*`、`live.*`、`collab.*`、`share.*`、`stream.*`。描述不是纯终端界面，可能在 `/share` 等命令里起作用，没有逐个实测，按"认不出的不隐藏"保留。
 
 ### 分组结果
 
-| 组 | 项数 | 主要内容 |
-|---|---|---|
-| 模型与 reasoning | 100 | 模型角色/预设/提供商开关、思考强度和预算、采样参数、`retry.*`、`providers.*`、`tier.*`、`prewalk.*`、`advisor.*`、图像发送、`auth.*`、订阅重置 |
-| 工具与权限 | 112 | `tools.approval*`、各工具开关与参数（bash、edit、read、grep、lsp、eval、python、todo…） |
-| Context 与记忆 | 112 | 压缩（`compaction.*`、`snapcompact.*`）、上下文文件、记忆后端（`memory`、`mnemopi`、`hindsight` 等）、`ttsr.*` |
-| Subagent 与规划 | 60 | `task.*`、隔离/worktree、`plan.*`、`goal.*`、标题生成、skills、commands、扩展 |
-| 对话行为 | 14 | 插话/稍后消息/打断、`ask.*`、`loop.*`、魔法关键词、`power.*` |
-| 集成 | 37 | MCP、浏览器、搜索（exa、searxng）、`secrets.*`、扩展处理器 |
-| 语音 | 11 | `stt.*`、`tts.*`、`speech.*`、`live.*` |
-| 其他 | 31 | `gc.*`、`dev.*`、`commit.*`、`collab.*`、`share.*`、`stream.*`、`telemetry.*` 和以后新增的键 |
+分组归属以 `config-groups.ts` 的 `groupOf` 为准（`modelPreset`、`models.*`、`gitlab.enabled`、`enabledExtensions` 等新版键已归入对应前缀规则，不再落入“其他”）。
+
+| 组 | 主要内容 |
+|---|---|
+| 模型与 reasoning | 模型角色/预设/提供商开关、思考强度和预算、采样参数、`retry.*`、`providers.*`、`tier.*`、`prewalk.*`、`advisor.*`、图像发送、`auth.*`、订阅重置 |
+| 工具与权限 | `tools.approval*`、`media.enabled`、各工具开关与参数（bash、edit、read、grep、find、lsp、eval、python、todo…） |
+| Context 与记忆 | 压缩（`compaction.*`、`snapcompact.*`）、上下文文件、记忆后端（`memory`、`mnemopi`、`hindsight` 等）、`ttsr.*` |
+| Subagent 与规划（`agents`） | `task.*`、隔离/worktree、`plan.*`、`goal.*`、标题生成与 `title.icons`、skills、commands、扩展 |
+| 对话行为（`behavior`） | 插话/稍后消息/打断、`steeringTarget`、`ask.*`、`loop.*`、魔法关键词、`power.*`、`display.usage.*`、输入拦截 4 项（`input.continueShortcuts`、`input.bareExitOnEmptySession`、`input.bareSlashCommands`、`input.confirmInterrupt`）、`composer.predictions` / `predictionAlternatives` / `predictionTimeoutMs`、`autoResume` |
+| 集成（`integrations`） | MCP、浏览器、搜索（exa、searxng）、`secrets.*`、扩展处理器、`marketplace.autoUpdate` |
+| 语音 | `stt.*`、`tts.*`、`speech.*`、`live.*` |
+| 其他 | `gc.*`、`dev.*`、`commit.*`、`collab.*`、`share.*`、`stream.*`、`telemetry.*` 和以后新增、尚未归入以上分组的键 |
 
 ## TSP 下的逐项核对（2026-10-23，omp 18.12.6）
 
@@ -92,7 +96,17 @@
 - `terminal.programStatus`：**保持隐藏**。studio 靠 omp 发的 OSC 7501 做任务状态（运行 / 等你 / 完成 / 出错），用户不应该能关掉它（关掉状态点就坏了）。同前缀的 `terminal.showImages`、`terminal.showProgress` 也隐藏：进度条是终端标签页的东西；`terminal.showImages=false` 的对比运行里节点集合多出了 `omp.overlay.console` / `omp.actions` / `omp.btn`，但没有一个和图片显示相关，看起来是那次运行里模型出错弹出的控制台浮层，不是这项设置的效果 [推测，未重复]。
 - **差分实测（`display.*`、`tui.*`、`composer.*`、`terminal.*`、`git.enabled`、`goal.statusInFooter`、`task.showResolvedModelBadge`、`statusLine.showHookStatus`、`colorBlindMode`，共 27 项，每项翻一次，让模型跑一次 bash 再答）**：节点 role 集合、节点种类和用量行文字 **没有变化** 的有：`display.hideToolActivity`、`display.showTurnTime`、`display.cacheMissMarker`、`display.collapseCompacted`、`display.subagentLivePreview`、`display.smoothStreaming`、`display.pinnedAgents`、`tui.tight`、`tui.renderMermaid`、`tui.renderSvg`、`tui.autoGraph`、`tui.hyperlinks`、`tui.titleState`、`tui.vimMode`、`tui.reactions`（提示词变了、节点不变；`tui.reactions` 本来就在 `measuredEffective` 里单独放出）、`composer.tokenRate`、`composer.predictions`、`git.enabled`、`goal.statusInFooter`、`task.showResolvedModelBadge`、`statusLine.showHookStatus`、`colorBlindMode`、`terminal.showProgress`——这些在这一次简单对话里看不到效果，保持隐藏（它们改的是终端里的显示；studio 不画对应的东西）。**有变化的只有 `display.showTokenUsage`**：打开后每条助手消息多一个 `omp.usage.turn` 节点（含 `rate` 速率节点），studio 已经有自己的每轮用量脚注（`omp.turn.usage`），多一行重复信息，所以也保持隐藏。**没能测的**：`display.shimmer=none`、`title.icons=none` 两次运行都因探针脚本的错误没跑出来，按原判断（终端动画、标题图标）隐藏。
 - `display.usage.enabled` / `display.usage.items` 不在上面的隐藏名单里：omp 19.8 用它们控制每轮用量行，studio 恢复会话补的用量脚注也按它们显示（见上表）。旧版本 omp 的 `display.showTokenUsage` / `display.showTurnTime` 已由 omp 迁移到 `display.usage.items`，当前版本仍按终端外观隐藏。
-- `composer.*`、`input.*`、`doubleEscapeAction`、`treeFilterMode`、`autocompleteMaxVisible`、`spelling.*`、`emojiAutocomplete`、`paste.*`、`startup.*`、`update.channel`、`marketplace.autoUpdate`、`setupVersion`、`autoResume`、`theme.*`、`symbolPreset`、`statusLine.*`、`showHardwareCursor`、`title.icons`：理由同上一节，studio 的输入框、会话管理、更新、外观都是自己的；没有再逐个实测。
+- 其余 `composer.*`、`input.*`、`doubleEscapeAction`、`treeFilterMode`、`autocompleteMaxVisible`、`spelling.*`、`emojiAutocomplete`、`paste.*`、`startup.*`、`update.channel`、`setupVersion`、`theme.*`、`symbolPreset`、`statusLine.*`、`showHardwareCursor`：TUI 外观、编辑器键位与启动闪屏相关，仍按终端专用隐藏（已拆出放出的项见下节）。
+
+### omp 19.9.x 核对放出的输入拦截、预测与会话项（2027-01-02）
+
+这些键在 TSP（伪终端里的交互式 omp）提交与启动路径上同样起作用，不再按“只在终端有效”隐藏，统一放 `studioConsumed` → 对话行为组（`behavior`），中英文 label/desc 齐全：
+
+- `input.continueShortcuts`、`input.bareExitOnEmptySession`、`input.bareSlashCommands`（omp 默认 `false`，开启后才拦截裸命令名）、`input.confirmInterrupt`（omp 默认 `false`）：默认的 `bareExitOnEmptySession: true` 会把空会话首条 `q`/`exit` 映射成 `/q` 退出进程，`continueShortcuts` 默认 `[".", "c"]` 会把单独的 `.`/`c` 吞成 continue 提示而不发给模型（S1 实测，omp 19.9.x）。放出来才能在设置页改。
+- `composer.predictions`（及 `composer.predictionAlternatives`、`composer.predictionTimeoutMs`）：默认开启时每轮完成会额外发一次 `<composer-prediction>` 模型请求（S2 实测 omp 19.9.2），而 studio 输入框不显示 omp 的预测灰字。
+- `autoResume`：omp 默认 `false`；desc 明确写出开启后新任务可能自动恢复当前目录最近的会话、多任务并行时容易串会话（S3：不改 `buildTspArgs` 默认启动参数，不无条件传 `--session-id`）。
+- 分组补齐：`steeringTarget` 归对话行为（`behavior`），`marketplace.autoUpdate` 归集成（`integrations`），`title.icons` 放出到 Subagent 与规划（`agents`，D4 选项 1，所有者定 2027-01-02）；`media.enabled` 是 omp 19.9 起合并后的媒体生成开关键（`generate_image.enabled` 等旧键 matcher 仅作旧版本兼容保留），`config-meta` 的 `numberUnit` 支持 `Pct` / `Sec`；旧 `models.yml` API 与 `keybindings` 的兼容读取分别见 [custom-models.md](custom-models.md) 与本页快捷键一节。
+- **D1 启动默认保护（选项 A，所有者定 2027-01-02）**：启动时按 D1 例外经 `omp config set` 写入 `input.bareExitOnEmptySession=false`、`input.continueShortcuts=[]`、`composer.predictions=false`（规则与边界见 [omp-boundaries.md](omp-boundaries.md)「`~/.omp`」），设置页照常放出开关供用户改回。
 
 ### studio 的系统通知遵守 omp 的 `*.notify`
 
@@ -105,7 +119,7 @@
 | 任务出错 | `error.notify` | 窗口看不见 |
 
 - **studio 没有自己的系统通知开关**：和 omp 的三项管同一件事，只留 omp 的；要关通知，在通用页“通知与回顾”里改 omp 的那三项（终端版 omp 共用）。“任务完成时响提示音”（`soundOnDone`）是另一件事（声音，不是系统通知），是 studio 自己的设置：窗口在托盘、且 `completion.notify` 开着时发了通知就不再另响；`completion.notify` 关着时照样按它响。
-- **旧的 `notifyOnGate` 不迁移**（仓库所有者定，2026-10-23）：[omp-boundaries.md](omp-boundaries.md) 只批准了两处自动写 omp 配置，不为它新增第三处；`settings.json` 里残留的 `notifyOnGate` 由 `sanitize` 丢掉。
+- **旧的 `notifyOnGate` 不迁移**（仓库所有者定，2026-10-23）：不为它新增 [omp-boundaries.md](omp-boundaries.md) 之外自动写 omp 配置的例外；`settings.json` 里残留的 `notifyOnGate` 由 `sanitize` 丢掉。
 - `error.notify` 的 omp 默认是 `off`：不改设置时，窗口在托盘时任务出错没有系统通知；要就把“任务出错时通知”打开。
 - `ask.notify` 在 omp 里的说明是 “Notify when the ask tool is waiting for input”；studio 的“等你处理”包括审批门（`needs_you` 状态），这里把审批也算在 `ask.notify` 下 [推测：omp 对审批门用不用同一项没有从源码里确认，omp 打包的 JS 里读这个键的位置没提取到]。
 
@@ -118,9 +132,9 @@
 ## 审批模式（输入框胶囊）
 
 - 取值（`omp config list` 的 enum 选项，omp 18.12.5）：`always-ask` | `always-ask-cached` | `write` | `yolo`；`always-ask-cached` 在 omp 里叫 Ask and remember（读文件也询问，批准可记住文件/文件夹，记住的批准用 `/forget-approvals` 清）。取值和 `toApprovalMode` 在 `src/shared/approval-mode.ts`；omp 给了不认识的值，胶囊显示 `approval.loading`，不当成别的档位。
-- **项目盖过全局**（实测 18.12.5，临时 `PI_CODING_AGENT_DIR`）：全局 `omp config set tools.approvalMode write`，项目 `.omp/config.yml` 写 `tools.approvalMode: always-ask-cached`；在项目目录里 `omp config list --json` / `omp config get` 给 `always-ask-cached`，在别处给 `write`。omp 只看 cwd 下的 `.omp/config.yml`，父目录里的不算（cwd 在 `proj/sub`、`proj/.omp/config.yml` 设了值：读到 omp 默认 `yolo`）。`PI_APPROVAL_MODE` 环境变量 [推测，未实测] 会盖过两者（`test/omp-config.test.ts` 的假数据里 `omp config set` 结果带 `overriddenBy`），studio 不处理。
-- **读**：`getApprovalMode(projectId)`（`omp-config/approval-mode.ts`）在项目目录里跑 `omp config list --json` 得生效值；`list` 不带来源，所以另外只读解析项目 `.omp/config.yml`，`tools.approvalMode` 是字符串就记 `source: "project"`，否则 `"global"`（项目文件解析不了会报错，不当成没设）。projectId 为 null（无项目的聊天）只看全局。只有全局来源的值记进启动缓存。
-- **写**：只经 `omp config set tools.approvalMode`（全局，用设置页同一条 `setOmpConfig`）。omp 没有写项目层的命令（实测 18.12.5：`omp config set --help` 只有 `--json`；在项目目录里 `omp config set tools.approvalMode write` 仍然写全局，项目文件不动，并提示 “Project settings override this value here; edit or remove it there for the saved value to apply.”），studio 不自己改项目文件（[omp-boundaries.md](omp-boundaries.md) 的例外里没有它）。所以项目 `.omp/config.yml` 设了这一项时，胶囊菜单里的四档置灰不可选，悬停提示加一句 `approval.projectLocked`（“由项目配置决定（.omp/config.yml）”）；「清除已记住的批准」不受影响。
+- **项目盖过全局**（`src/main/omp-config/approval-mode.ts`）：项目目录非空时先在该目录跑 `omp config list --scope project --json`（`--scope` 自 omp 18.13.3 起支持，最低支持版本已覆盖）。omp 自己合并项目 `.omp/config.yml` 与 `.omp/settings.json` 的项目层；返回里项目层显式含 `tools.approvalMode` 时取该值并标 `source: "project"`，否则跑普通 `omp config list --json` 取全局生效值并标 `source: "global"`。项目层查询失败按错误上抛，不静默吞；studio 不再手读 `.omp/settings.json` 文本解析，也不自己写项目文件（写入只经全局 `omp config set`，项目覆盖时界面提示不允许在此改）。`PI_APPROVAL_MODE` 环境变量 [推测，未实测] 可能盖过配置值，studio 不单独处理。
+- **读**：`getApprovalMode` 调 `readApprovalMode`（`omp-config/approval-mode.ts`，项目目录非空时 `omp config list --scope project --json` 看项目层是否显式含该键，否则读全局 `omp config list --json`），不手读项目文件文本。projectId 为 null（无项目的聊天）只看全局。只有 `source: "global"` 的值记进启动缓存。
+- **写**：只经 `omp config set tools.approvalMode`（全局，用设置页同一条 `setOmpConfig`）。omp 没有写项目层的命令（`omp config set` 在项目目录里仍写全局，并提示 “Project settings override this value here; edit or remove it there for the saved value to apply.”），studio 也不自己改 `.omp/config.yml` 或 `.omp/settings.json`（[omp-boundaries.md](omp-boundaries.md) 的例外里没有它们）。所以 `source === "project"`（无论值来自 `.omp/config.yml` 还是 `.omp/settings.json`）时，胶囊菜单里的四档置灰不可选，菜单里加一行 `approval.projectLocked`（“由项目配置决定” / “Set by the project config”）；「清除已记住的批准」不受影响。
 - **清除已记住的批准**：胶囊菜单里给任务的 omp 会话发 `/forget-approvals`（`sendPrompt`，同 `/retry`）。实测 18.12.5 `omp --mode rpc-ui` 下 `prompt` 发 `/forget-approvals` 不调模型（应答 `agentInvoked:false`），先回一条 `command_output`：“Remembered approvals forgotten; the next read or write asks again.”。清的是整个 agent 目录的批准库，不分项目。草稿、标题为空（还没发过消息）的任务里禁用，否则第一次 `sendPrompt` 会拿这条命令当标题。
 - worktree 任务：胶囊按项目目录（不是 worktree 根）读；worktree 里没有的未提交 `.omp/config.yml` 在那里不生效，这种情况显示可能和 omp 实际行为不同。
 - 测试：`test/approval-mode.test.ts`（生效值与来源、四档文案）。

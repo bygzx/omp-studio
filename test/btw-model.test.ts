@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import {
   applyBtwEvent,
   btwLimits,
-  btwTurns,
   interruptBtw,
   isBtwRunning,
   latestTurn,
@@ -109,7 +108,7 @@ describe("running / interrupted", () => {
     expect(next[0]?.status).toBe("complete");
     expect(next[0]?.followUps?.[0]).toMatchObject({ status: "interrupted", answer: "par", updatedAt: 9 });
     expect(isBtwRunning(next)).toBe(false);
-    expect(btwTurns(next[0]!)).toHaveLength(2);
+    expect(next[0]?.followUps).toHaveLength(1);
   });
 });
 

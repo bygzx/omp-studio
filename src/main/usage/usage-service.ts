@@ -104,6 +104,29 @@ export function identityHash(provider: string, metadata: Record<string, unknown>
 }
 
 /**
+ * 套餐用尽后用来付款的 credits（omp `UsageCredits`，packages/ai/src/usage.ts）：余额是 provider 给的十进制字符串，
+ * 转成有限数字；没给或不是十进制时 null（未知，不是 0）。布尔项只在 provider 明确给出 true / false 时保留，
+ * funding 不认识的值归 "unknown"。非对象（旧 JSON 没有这个字段）返回 undefined。
+ */
+function parseCredits(raw: unknown): NonNullable<QuotaAccount["credits"]> | undefined {
+  if (!isRecord(raw)) return undefined;
+  const balanceText = str(raw["balance"]);
+  const parsed = balanceText !== null && balanceText.trim() !== "" ? Number(balanceText) : Number.NaN;
+  const funding = raw["funding"];
+  const credits: NonNullable<QuotaAccount["credits"]> = {
+    balance: Number.isFinite(parsed) ? parsed : null,
+    unit: str(raw["unit"]),
+    funding: funding === "included" || funding === "credits" || funding === "blocked" ? funding : "unknown",
+  };
+  if (typeof raw["hasCredits"] === "boolean") credits.hasCredits = raw["hasCredits"];
+  if (typeof raw["unlimited"] === "boolean") credits.unlimited = raw["unlimited"];
+  if (typeof raw["overageLimitReached"] === "boolean") credits.overageLimitReached = raw["overageLimitReached"];
+  if (typeof raw["spendCapReached"] === "boolean") credits.spendCapReached = raw["spendCapReached"];
+  if (typeof raw["includedUsageAllowed"] === "boolean") credits.includedUsageAllowed = raw["includedUsageAllowed"];
+  return credits;
+}
+
+/**
  * `omp usage --json` → 按（provider, 账号）分组的额度。结构不认识的条目跳过，不抛错。
  * 字段来源：packages/ai/src/usage.ts 的 UsageReport 类型和 `omp usage --json` 的源码（packages/coding-agent/src/cli/usage-cli.ts）；
  * `planType`：openai-codex 和内置账号插件（`client-accounts/extension/adapter.mjs` 的 `usageReport`）在 metadata 里带，别的 provider 为 null；
@@ -121,6 +144,7 @@ export function parseQuota(json: unknown, now: number = Date.now()): QuotaSnapsh
     const rawLimits = list(report["limits"]);
     const firstLimit = rawLimits[0];
     const scope = isRecord(firstLimit) && isRecord(firstLimit["scope"]) ? firstLimit["scope"] : {};
+    const credits = parseCredits(report["credits"]);
     accounts.push({
       provider,
       account: str(metadata["email"]) ?? str(scope["accountId"]) ?? str(metadata["accountId"]),
@@ -132,6 +156,7 @@ export function parseQuota(json: unknown, now: number = Date.now()): QuotaSnapsh
       autoRenew: typeof metadata["autoRenew"] === "boolean" ? metadata["autoRenew"] : null,
       daybreak: metadata["daybreak"] === true,
       resetCredits: parseResetCredits(report["resetCredits"], now),
+      ...(credits !== undefined ? { credits } : {}),
       identityHash: identityHash(provider, metadata),
     });
   }

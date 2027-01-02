@@ -138,6 +138,62 @@ function ResetCreditsBadge({ credits }: { credits: QuotaResetCredits }) {
   );
 }
 
+/**
+ * 套餐用尽后用来付款的 credits（omp `usage-display.ts` 的 summarizeUsageCredits）：有余额 / 可用 / 付款来源或 cap 状态时才显示。
+ * 文案沿用 omp 的短英文（不改 i18n 文件）：`1,234.5 credits`、`<0.01 credits`、`unlimited credits`、`credits available`、
+ * `no credits`、`credit balance unknown`，后面按需接 `· paying` / `· capped`，悬停写全付款来源或 cap 原因。
+ */
+function CreditsBadge({ credits }: { credits: NonNullable<QuotaAccount["credits"]> }) {
+  const locale = useLocale();
+  const balance = credits.balance;
+  const holds = credits.unlimited === true || credits.hasCredits === true || (balance !== null && balance > 0);
+  const funding = credits.funding;
+  const stopped =
+    credits.overageLimitReached === true
+      ? "overage cap reached"
+      : credits.spendCapReached === true
+        ? "spend cap reached"
+        : null;
+  if (!holds && funding !== "credits" && funding !== "blocked" && stopped === null) return null;
+  const amount =
+    credits.unlimited === true
+      ? "unlimited credits"
+      : balance !== null
+        ? balance > 0 && balance < 0.01
+          ? "<0.01 credits"
+          : balance < 0 && balance > -0.01
+            ? ">-0.01 credits"
+            : `${new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(balance || 0)} credits`
+        : credits.hasCredits === true
+          ? "credits available"
+          : credits.hasCredits === false
+            ? "no credits"
+            : "credit balance unknown";
+  if (funding === "credits") {
+    return (
+      <Badge tone="warning" title={`${amount} · paying for requests`} testId="usage-account-credits">
+        {`${amount} · paying`}
+      </Badge>
+    );
+  }
+  if (stopped === null) {
+    return (
+      <Badge title={amount} testId="usage-account-credits">
+        {amount}
+      </Badge>
+    );
+  }
+  return (
+    <Badge
+      tone={funding === "blocked" ? "error" : "warning"}
+      title={`${amount} · ${stopped}`}
+      testId="usage-account-credits"
+    >
+      {`${amount} · capped`}
+    </Badge>
+  );
+}
+
 /** 套餐到期 / 续费：自动续费的写"某日续费"，不续费的写"某日到期 · 不自动续费"，过了的写"已于某日到期"；只知道续不续费时只写这一句。 */
 function planTermText(account: QuotaAccount, now: number, t: ReturnType<typeof useT>): string | null {
   const { planEndsAt, autoRenew } = account;
@@ -177,6 +233,7 @@ export function QuotaBlock({ account, inUse = false }: { account: QuotaAccount; 
                 {t("usage.quota.daybreak")}
               </Badge>
             )}
+            {account.credits !== undefined && <CreditsBadge credits={account.credits} />}
             {inUse && (
               <Badge tone="accent" testId="usage-in-use" title={t("usage.quota.inUseTip")}>
                 {t("usage.quota.inUse")}

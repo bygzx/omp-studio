@@ -21,7 +21,7 @@ type Scope = "user" | "project";
 /** 编辑时 token 的处理：保持不变 / 改成新值（或原来没有时新设）/ 去掉。 */
 type TokenMode = "keep" | "literal" | "none";
 
-const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+const NAME = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
 
 // 占位副本的 onChange：不会被触发（整块 inert），只为满足受控组件的类型。
 const noop = () => undefined;

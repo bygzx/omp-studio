@@ -3,6 +3,7 @@
 import { formatCount } from "./usage-format.ts";
 import type { MessageKey } from "../../../../shared/i18n/index.ts";
 import type { ModelKey, ModelOption } from "../../../../shared/ipc.ts";
+import { splitRoleValue } from "../../../../shared/ui/role-value.ts";
 
 export interface ModelRows {
   /** 常用：按传入顺序；有搜索词时为空。 */
@@ -141,11 +142,10 @@ export const roleLabel = (role: string) => role.charAt(0).toUpperCase() + role.s
 export const roleHintKey = (role: string): MessageKey | null =>
   isBuiltinRole(role) ? (`model.role.hint.${role}` as MessageKey) : null;
 
-const thinkingSuffix = /:(?:off|minimal|low|medium|high|xhigh|max|persistent)$/;
-
 /** `provider/model-id[:thinking]` → 模型；不是这种形式（`@role` 别名、`web/tavily` 之类不在列表里的）时由调用方对照列表过滤。 */
 export function parseRoleSelector(selector: string): ModelKey | null {
-  const body = selector.replace(thinkingSuffix, "");
+  // 逗号分隔的多选择器（如 `a/b:high,c/d:low`）整体当选择器，不能把最后一个冒号后的内容拆成档位。
+  const body = selector.includes(",") ? selector : splitRoleValue(selector).selector;
   const slash = body.indexOf("/");
   if (slash <= 0 || slash === body.length - 1) return null;
   return { provider: body.slice(0, slash), modelId: body.slice(slash + 1) };

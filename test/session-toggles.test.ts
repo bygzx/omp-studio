@@ -61,6 +61,7 @@ describe("parseToggleToast（omp 18.12.5 实录原文）", () => {
   it.each([
     "Usage: /browser [headless|visible]",
     "Usage: /prewalk [restart|off]",
+    "Usage: /prewalk [into] | restart [from] [into] | off",
     "priority: The current model has no service-tier control for /fast to toggle.",
     "The current model has no slow mode: /slow uses the flex tier on OpenAI/Google models and low priority on Anthropic subscriptions.",
     "No model presets saved. Use /modelpreset save <name> to create one.",
@@ -79,6 +80,68 @@ describe("parseToggleToast（omp >=19.8.15 回执）", () => {
     ["Extended context is on.", { name: "extendedContext", on: true }],
   ] as [string, unknown][])("%s", (text, expected) => {
     expect(parseToggleToast(text)).toEqual(expected);
+  });
+});
+
+describe("parseToggleToast（omp 19.9 新文案：advisor 未配模型 / prewalk）", () => {
+  it.each([
+    ["Advisor setting enabled, but no model is assigned to the 'advisor' role.", { name: "advisor", on: true }],
+    [
+      "Prewalk on: switching to deepseek/deepseek-v4-flash at the next edit/write (todo-gated).",
+      {
+        name: "prewalk",
+        message: "Prewalk on: switching to deepseek/deepseek-v4-flash at the next edit/write (todo-gated).",
+        on: true,
+      },
+    ],
+    [
+      "Prewalk off: canceled this session's pending handoff; keeping the active model.",
+      {
+        name: "prewalk",
+        message: "Prewalk off: canceled this session's pending handoff; keeping the active model.",
+        on: false,
+      },
+    ],
+    [
+      "Prewalk already off for this session; keeping the active model.",
+      {
+        name: "prewalk",
+        message: "Prewalk already off for this session; keeping the active model.",
+        on: false,
+      },
+    ],
+    [
+      "Prewalk restarted: using default (deepseek/deepseek-v4-pro) for planning, then switching to smol (deepseek/deepseek-v4-flash) at the next edit/write (todo-gated).",
+      {
+        name: "prewalk",
+        message:
+          "Prewalk restarted: using default (deepseek/deepseek-v4-pro) for planning, then switching to smol (deepseek/deepseek-v4-flash) at the next edit/write (todo-gated).",
+        on: true,
+      },
+    ],
+    [
+      "Prewalk reset: using default (deepseek/deepseek-v4-pro); smol resolves to the same model and thinking level, so no handoff was armed.",
+      {
+        name: "prewalk",
+        message:
+          "Prewalk reset: using default (deepseek/deepseek-v4-pro); smol resolves to the same model and thinking level, so no handoff was armed.",
+        on: false,
+      },
+    ],
+  ] as [string, unknown][])("%s", (text, expected) => {
+    expect(parseToggleToast(text)).toEqual(expected);
+  });
+
+  it("prewalk 用法提示返回 null；prewalk 观察合进 SessionToggles.prewalk 原文", () => {
+    expect(parseToggleToast("Usage: /prewalk [into] | restart [from] [into] | off")).toBeNull();
+    const state = applyToggleObservation(emptySessionToggles(), {
+      name: "prewalk",
+      message: "Prewalk on: switching to deepseek/deepseek-v4-flash at the next edit/write (todo-gated).",
+      on: true,
+    });
+    expect(state.prewalk).toBe(
+      "Prewalk on: switching to deepseek/deepseek-v4-flash at the next edit/write (todo-gated).",
+    );
   });
 });
 

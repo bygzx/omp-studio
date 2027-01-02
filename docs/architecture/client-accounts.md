@@ -106,6 +106,7 @@ pi.registerProvider(id, {
 - 界面：**不改**。provider 出现在 `get_login_providers` 里，走现有 `ProviderPickDialog` → `ProviderFlowDialog`；登录后 omp 自己 `refreshProvider`，studio 照旧作废缓存的模型目录，下次现读（`account-handlers.ts` 的 `startLogin` → `startupCache().forgetCatalog()`；终端登录是另一个进程写的凭据，再用 `reloadServiceModels` 关掉服务进程）。
 - 退出登录：现有 `logout` UI，凭据从 agent.db 删掉；模型随进程重启消失。
 - `src/shared/provider-login.ts` 不列这些 id，走"按 `oauth` 处理"的默认分支；`shared/provider-keys.ts` 也不列，所以没有"设置 API key"。
+- 插件注册的 `kiro-account` 与 omp 原生 `kiro` 在登录列表里显示名相同：设置页卡片标题对 `kiro-account` 用 `providerCardDisplayName` 加非括号后缀 `" · Studio 账号插件"` 区分，原生 `kiro` 标题不变（选择对话框仍用全名；D6 选项 1，所有者定 2027-01-02）。
 - i18n：provider 名字由扩展的 `oauth.name` 给，studio 不翻；登录对话框里 omp 给的提示是英文。
 
 ## 5. 注册出来的 provider

@@ -11,7 +11,7 @@ import { buildTspArgs } from "../src/main/omp/launch-args.ts";
 import { TaskPool } from "../src/main/tasks/task-pool.ts";
 import { TaskRegistry } from "../src/main/tasks/task-registry.ts";
 import { runCommand } from "../src/main/git/exec.ts";
-import { sessionLeaseHeld } from "../src/main/history/session-lease.ts";
+import { sessionLeaseState } from "../src/main/history/session-lease.ts";
 
 const enabled = process.env["STUDIO_REAL_OMP"] === "1";
 let scratch: string;
@@ -57,11 +57,11 @@ describe.skipIf(!enabled)("真实 omp", () => {
     const waiters: { predicate: (s: TaskState) => boolean; resolve: (s: TaskState) => void }[] = [];
     const registry = new TaskRegistry(path.join(scratch, "tasks.json"));
     const agentEnv = { ...process.env, PI_CODING_AGENT_DIR: path.join(scratch, "agent") };
-    const leaseHeld = (sessionFile: string) =>
-      sessionLeaseHeld(async (args) => {
+    const leaseHeld = async (sessionFile: string) =>
+      (await sessionLeaseState(async (args) => {
         const result = await runCommand(omp, args, { cwd: scratch, env: agentEnv, timeoutMs: 30_000 });
         return { code: result.code, stdout: result.stdout.toString("utf8"), stderr: result.stderr };
-      }, sessionFile);
+      }, sessionFile)) !== "free";
     pool = new TaskPool({
       registry,
       sessionInUse: leaseHeld,

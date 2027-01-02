@@ -25,6 +25,8 @@ export class SessionExtrasAccumulator implements SessionEntryConsumer {
   #cost = 0;
   #cacheRead = 0;
   #cacheWrite = 0;
+  #usageCalls = 0;
+  #cacheReadMissingCalls = 0;
 
   entry(entry: SessionFileEntry): void {
     if (entry["type"] !== "message" || !isRecord(entry["message"])) return;
@@ -43,7 +45,12 @@ export class SessionExtrasAccumulator implements SessionEntryConsumer {
       return;
     }
     if (message["role"] !== "assistant") return;
-    const usage = isRecord(message["usage"]) ? message["usage"] : {};
+    const usageRecord = isRecord(message["usage"]) ? message["usage"] : null;
+    const usage = usageRecord ?? {};
+    if (usageRecord !== null) {
+      this.#usageCalls++;
+      if (usageRecord["cacheReadMissing"] === true) this.#cacheReadMissingCalls++;
+    }
     const orchestration = isRecord(usage["orchestration"]) ? usage["orchestration"] : {};
     const usageCost = isRecord(usage["cost"]) ? finite(usage["cost"]["total"]) : 0;
     this.#input += finite(usage["input"]) + finite(usage["cacheWrite"]) + finite(orchestration["input"]);
@@ -59,7 +66,7 @@ export class SessionExtrasAccumulator implements SessionEntryConsumer {
       const completedAt = finite(message["completedAt"]);
       const userAt = this.#userAt;
       const elapsed = userAt !== null && completedAt > 0 ? Math.round(completedAt - userAt) : 0;
-      this.#turns[this.#turns.length - 1] = {
+      const turn: TspTurnFooter = {
         elapsedMs: elapsed > 0 ? elapsed : null,
         completedAt: completedAt > 0 ? completedAt : null,
         input,
@@ -68,12 +75,19 @@ export class SessionExtrasAccumulator implements SessionEntryConsumer {
         cacheRead: this.#cacheRead,
         cacheWrite: this.#cacheWrite,
       };
+      if (this.#cacheReadMissingCalls > 0) {
+        turn.cacheReadMissingCalls = this.#cacheReadMissingCalls;
+        if (this.#cacheReadMissingCalls >= this.#usageCalls) turn.cacheReadMissing = true;
+        else turn.cacheReadPartial = true;
+      }
+      this.#turns[this.#turns.length - 1] = turn;
     }
     this.#clearTurn();
   }
 
   #clearTurn(): void {
     this.#input = this.#output = this.#cost = this.#cacheRead = this.#cacheWrite = 0;
+    this.#usageCalls = this.#cacheReadMissingCalls = 0;
   }
 
   reset(): void {

@@ -8,6 +8,7 @@
 // 的保守镜像：只用来在发送前决定“这条消息是否要走 omp 的粘贴保护路径”，以及命中保护后把本机落盘的草稿 / 历史 / 日志里的
 // 同形文本打码（比 omp 更宽：高熵 token 跳过 tokenizer 效率过滤）。权威检测始终是 omp 自己；普通文本（没有候选）仍走
 // 原来的 TSP `send` / `edit`，不改变既有协议。
+import { isComposerEditorRole } from "./composer-state.ts";
 import { findNode, liveSurfaces, nodeRole, plainText, treeNodes, type DocNode, type TspDocument } from "./document.ts";
 
 export interface SecretCandidateSpan {
@@ -311,11 +312,11 @@ export interface ComposerEditorState {
   readonly decor: readonly unknown[];
 }
 
-/** omp 输入框（dock 里 `omp.editor` 卡片的 editor/input）连同 decor；没有为 null。 */
+/** omp 输入框（dock 里普通编辑器态卡片的 editor/input，见 isComposerEditorRole）连同 decor；没有为 null。 */
 export function composerEditorState(doc: TspDocument): ComposerEditorState | null {
   for (const surface of liveSurfaces(doc)) {
     if (!surface.nodes.has("dock")) continue;
-    const card = findNode(surface, (node) => nodeRole(node) === "omp.editor", "dock");
+    const card = findNode(surface, (node) => isComposerEditorRole(nodeRole(node)), "dock");
     if (!card) continue;
     const editor = findNode(surface, (node) => node.k === "editor", card.id);
     if (!editor) continue;
