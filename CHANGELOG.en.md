@@ -10,13 +10,24 @@ How to write it:
 
 ## [Unreleased]
 
+## [0.14.2] - 2027-01-02
+
 ### Fixed
 
 - The background jobs window has a close button (×) in its top-right corner: omp 19.8's jobs sheet has no footer close action, so clicking × closes the window while jobs keep running.
+- Aligned with omp 19.9.2 protocol and command receipts: `fast`, `modelpreset`, `model`, `todo`, and `jobs` commands no longer time out falsely or report failures as successes; plugin and MCP output, Gist share links, tool-card options, the `hook-confirm` dialog, and `keybindings.json` with comments or trailing commas are handled for current omp, and slash aliases like `/models` no longer warn as unknown commands.
+- When a session lease state is `unknown`, resuming or deleting prompts you to try again later instead of reporting the session as open in another omp or opening a new fork; model-unavailable exit errors are also recognized.
+- Usage now supports `credits` quotas, and status or turn footers stop showing a misleading exact cache hit rate when cache reads were not reported (or only partially reported).
+- `models.yml` validation matches current omp APIs (rejecting retired `google-gemini-cli` while still allowing key/URL edits on providers using other recognized APIs such as `typesafe`), preserves other input modalities like `video` and `audio` when toggling image input, and applies `auth: apiKey` when `modelOverrides` selects an Anthropic API.
+- Approval modes set in a project's `.omp/settings.json` are now recognized as project-scoped settings, and model roles support `:off` in primary and fallback model pickers (still excluded from the default thinking level picker).
+- Fixed background commands (such as an omp process that stays alive after printing model lists because of extensions) lingering as orphaned processes after cancellation, timeout, or complete output.
 
 ### Changed
 
 - The repository link in Settings → About and the "Report an issue" action in the "About & feedback" dialog now point to `hbf303/omp-studio`, which Windows and Linux also check for app updates.
+- Side questions (`/btw`) now render omp's native answer cards directly in the conversation (including older note cards) while the side-question panel keeps history and starting new topics; following up from a card or the panel sends to that topic without fake 8-second timeouts, and stopping the main turn is no longer blocked by side-question popups.
+- Settings now exposes previously hidden input-shortcut, prediction, `autoResume`, and `title.icons` toggles and places newer settings into their proper groups. For users who have not explicitly set these keys, startup turns off bare `q` exit on empty sessions, `.`/`c` continue shortcuts, and extra per-turn prediction requests (also affecting terminals sharing the same `config.yml`; each can be turned back on in Settings).
+- Provider login and key protection updates: Cloudflare AI Gateway and Workers AI use their multi-step login flows instead of a bare API key button that always fails, LM Studio uses an API key, and `otari` uses interactive terminal login. The `kiro-account` plugin card is labeled with a "· Studio account plugin" suffix to distinguish it from built-in `kiro`, and Moonshot key reads/writes no longer claim or overwrite Kimi's `KIMI_API_KEY`.
 
 ## [0.14.1] - 2026-12-31
 
