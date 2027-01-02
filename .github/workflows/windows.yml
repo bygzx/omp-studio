@@ -69,12 +69,15 @@ jobs:
       - name: e2e 冒烟
         run: npx playwright test test/e2e/tsp.e2e.ts -g "完整一轮"
 
+      # 打包、产物检查与打包版冒烟只在 tag 或手动触发时跑；日常 main push 与 PR 跑上面的轻量检查（所有者定，2027-01-02）。
       # 和 npm run pack 一样打免安装目录，上面已经构建过，不再跑 electron-vite build。
       - name: 打包
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         run: npx electron-builder --win dir --x64 --publish never
 
       # 包里该有的东西：app.asar 只有 out/、package.json、node_modules/，node-pty 只有 win32-x64 预编译件（scripts/check-package.ts）。
       - name: 检查产物
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         run: |
           node scripts/check-package.ts release/win-unpacked/resources/app.asar win32-x64
           prebuilds="release/win-unpacked/resources/app.asar.unpacked/node_modules/node-pty/prebuilds"
@@ -85,6 +88,7 @@ jobs:
       # 打包版才有的问题（如启动时窗口一直透明，见 scripts/smoke-packaged.ts）上面的 e2e 测不到：启动打包好的应用，等窗口淡入。
       # 打包版在 Windows 上把用户数据放在 %APPDATA%\omp-studio（不看 HOME）；CI 机器每次都是干净的，不用另外隔开。
       - name: 打包版冒烟
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         run: node scripts/smoke-packaged.ts release/win-unpacked/omp-studio.exe
 
       # tag 或手动指定 release_version 时额外打 NSIS 安装包（latest.yml 给 Windows 自动更新读；signExecutable: false 不签名）。

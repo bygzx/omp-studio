@@ -43,7 +43,7 @@ xattr -cr /Applications/omp-studio.app
 
 ## CI（`.github/workflows/mac.yml`）
 
-推 `main`、推 `v*` tag 或手动触发时，在矩阵 `macos-26`（arm64）和 `macos-26-intel`（x64）上各自依次跑：检查、全量单测、构建、一条 e2e 冒烟（`tsp.e2e.ts` 的"完整一轮"）、打 ad-hoc 签名的 dmg、检查产物、打包版冒烟，dmg 保留为构建产物。推 tag（或手动填 `release_version`）时用 `scripts/publish-release.ts` 把 dmg 传到 GitHub Release。公开仓库的 macOS 机器不计费，所以每次推送都跑；同一分支连推时取消旧的（`concurrency`）。
+触发分级（所有者定，2027-01-02）：日常推 `main` 和 PR 在矩阵 `macos-26`（arm64）和 `macos-26-intel`（x64）上只跑检查、全量单测、构建和 e2e 冒烟（`tsp.e2e.ts` 的"完整一轮"）；推 `v*` tag 或手动触发时再跑打 ad-hoc 签名的 dmg、产物检查、打包版冒烟，dmg 保留为构建产物。推 tag（或手动填 `release_version`）时用 `scripts/publish-release.ts` 把 dmg 传到 GitHub Release。三个平台工作流（`windows.yml`、`mac.yml`、`linux.yml`）的分级规则一致，都支持 `pull_request`。公开仓库的 macOS 机器不计费，所以每次推送都跑；同一分支连推时取消旧的（`concurrency`）。
 
 CI 实测确认：
 

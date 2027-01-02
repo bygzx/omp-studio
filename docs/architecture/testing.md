@@ -14,6 +14,8 @@
 - 改了主进程或协议处理，启动应用真的发一次 prompt，看到事件流跑完。只读代码不算验证。
 - 能用回放（`fixtures/tsp/` + `test/fake-omp/`）复现的，不调真实模型。
 
+GitHub Actions 分级（所有者定，2027-01-02，三个平台 `windows.yml` / `mac.yml` / `linux.yml` 一致）：日常推 `main` 和 PR（`pull_request`）只跑 `npm run check`、全量 `vitest run`、`npm run build` 与 e2e 冒烟，不跑 electron-builder 打包和打包版冒烟；只有推 `v*` tag 或手动 `workflow_dispatch` 才跑打包、产物检查与打包版冒烟。上传 Release 只在 tag 或手动指定了 `release_version`（mac/windows）时执行；纯文档 / README 改动按 `paths-ignore` 跳过。
+
 ## 收工检查的 hook
 
 `scripts/check.ts` 由下面几处自动调用，配置都在仓库里，不碰用户目录下的配置。
