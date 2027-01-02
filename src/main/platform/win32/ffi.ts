@@ -1,8 +1,20 @@
 // koffi 载入 kernel32 / advapi32 / user32 / dwmapi：整个主进程唯一一处 koffi.load（docs/architecture/security.md「子进程和原生调用」）。
 // job-object.ts（Job Object）、user-path.ts（用户 PATH 注册表 + 环境变量广播）、pet-window.ts（前台窗口变化）只 import 这里导出的函数，不自己载入 DLL。
 // 句柄一律用 `uintptr`（number）：Win32 句柄是内核对象表的索引，远小于 2^53；HKEY 的预定义值（0x80000001…）同样放得下。
-// 懒加载：只有第一次调用 `loadWin32()` 时才载入 koffi，非 Windows 平台和单元测试 import 本文件没有副作用。
-import koffi from "koffi";
+// 懒加载：只有第一次调用 `loadWin32()`（仅 Windows 会调用）时才 require koffi；顶层不 import，非 Windows 平台连 koffi 原生库都不加载。
+import { createRequire } from "node:module";
+import type koffiDefault from "koffi";
+
+type KoffiApi = typeof koffiDefault;
+let koffiModule: KoffiApi | null = null;
+
+function koffiLib(): KoffiApi {
+  if (koffiModule === null) {
+    const loaded = createRequire(import.meta.url)("koffi") as KoffiApi | { default: KoffiApi };
+    koffiModule = "default" in loaded ? loaded.default : loaded;
+  }
+  return koffiModule;
+}
 
 export const win32Constants = {
   // 注册表根键（winreg.h）
@@ -100,6 +112,7 @@ export function loadWin32(): Win32Api {
 }
 
 function createApi(): Win32Api {
+  const koffi = koffiLib();
   const kernel32 = koffi.load("kernel32.dll");
   const advapi32 = koffi.load("advapi32.dll");
   const user32 = koffi.load("user32.dll");

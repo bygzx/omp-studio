@@ -75,8 +75,9 @@ jobs:
       - name: e2e 冒烟
         run: npx playwright test test/e2e/tsp.e2e.ts -g "完整一轮" --retries=1
 
+      # 输出目录也按 arch 分开（release/arm64、release/x64）：上传和冒烟只看本架构目录，杜绝交叉产物互相覆盖或拿错包冒烟。
       - name: 打包（ad-hoc 签名）
-        run: npx electron-builder --mac --${{ matrix.arch }} --publish never
+        run: npx electron-builder --mac --${{ matrix.arch }} --publish never -c.directories.output=release/${{ matrix.arch }}
 
       # 安装包文件名直接写芯片类型（AppleSilicon / intel）：不带后缀的 dmg 容易被 Intel 或 Apple 芯片用户拿错。
       - name: 产物文件名标明芯片类型
@@ -85,21 +86,22 @@ jobs:
           set -euo pipefail
           ver=$(node -p "require('./package.json').version")
           label="${{ matrix.label }}"
+          out_dir="release/${{ matrix.arch }}"
           shopt -s nullglob
-          files=(release/*.dmg release/*.zip)
+          files=("$out_dir"/*.dmg "$out_dir"/*.zip)
           if [ "${#files[@]}" -eq 0 ]; then echo "no dmg/zip produced" >&2; exit 1; fi
           for f in "${files[@]}"; do
             ext="${f##*.}"
             stem="$(basename "$f")"; stem="${stem%.*}"; stem="${stem%-mac}"; stem="${stem%-arm64}"
             if [ "$stem" != "omp-studio-${ver}" ]; then echo "unexpected artifact name: $f" >&2; exit 1; fi
-            mv "$f" "release/omp-studio-${ver}-${label}.${ext}"
+            mv "$f" "$out_dir/omp-studio-${ver}-${label}.${ext}"
           done
 
       # 包里该有的东西：app.asar 只有 out/、package.json、node_modules/（scripts/check-package.ts），
       # node-pty 的本平台预编译件、spawn-helper 带执行位、签名有效。
       - name: 检查产物
         run: |
-          app=$(find release -maxdepth 2 -type d -name omp-studio.app | head -1)
+          app=$(find "release/${{ matrix.arch }}" -maxdepth 2 -type d -name omp-studio.app | head -1)
           echo "app=$app"
           node scripts/check-package.ts "$app/Contents/Resources/app.asar" ${{ matrix.target }}
           prebuilds="$app/Contents/Resources/app.asar.unpacked/node_modules/node-pty/prebuilds"
@@ -114,7 +116,7 @@ jobs:
       # 打包版才有的问题（如启动时窗口一直透明，见 scripts/smoke-packaged.ts）上面的 e2e 测不到：启动打包好的应用，等窗口淡入。
       - name: 打包版冒烟
         run: |
-          app=$(find release -maxdepth 2 -type d -name omp-studio.app | head -1)
+          app=$(find "release/${{ matrix.arch }}" -maxdepth 2 -type d -name omp-studio.app | head -1)
           node scripts/smoke-packaged.ts "$app/Contents/MacOS/omp-studio"
 
       - name: 传到 GitHub Release
@@ -122,7 +124,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           INPUT_VERSION: ${{ inputs.release_version }}
-        run: node scripts/publish-release.ts "${INPUT_VERSION:-${GITHUB_REF_NAME#v}}" release/*.dmg release/*.zip
+        run: node scripts/publish-release.ts "${INPUT_VERSION:-${GITHUB_REF_NAME#v}}" release/${{ matrix.arch }}/*.dmg release/${{ matrix.arch }}/*.zip
 
       - uses: actions/upload-artifact@v7
         if: always()
@@ -131,8 +133,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
           path: |
-            release/*.dmg
-            release/*.zip
+            release/${{ matrix.arch }}/*.dmg
+            release/${{ matrix.arch }}/*.zip
 
       - uses: actions/upload-artifact@v7
         if: failure()

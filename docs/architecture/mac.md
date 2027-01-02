@@ -12,10 +12,10 @@ npm run dist:mac
 
 `electron-builder.yml` 的 `mac:` 段：
 
-- 目标 `dmg` + `zip`；`mac.target` 默认写 `arm64`，CI 用 `electron-builder --mac --<arch>` 分别打两种架构。打包后由 `mac.yml` 的「产物文件名标明芯片类型」步骤统一改名为 `omp-studio-<版本>-AppleSilicon.dmg` / `.zip`（arm64）与 `omp-studio-<版本>-intel.dmg` / `.zip`（x64），不用 electron-builder 默认的不带后缀 x64 名（所有者定，2027-01-02：避免分不清 Intel 和 Apple 芯片）；图标 `resources/icon.icns`。
+- 目标 `dmg` + `zip`；CI 用 `electron-builder --mac --<arch>` 分别打两种架构。每个架构输出到独立目录 `release/<arch>/`（`-c.directories.output`），`mac.target` 不写死 `arch` 而由 CLI `--arm64` / `--x64` 决定（`electron-builder.yml` 若写死 `arch: arm64`，Intel 的 x64 构建会连带产出混有 Intel koffi 原生库的 arm64 包并用 `--clobber` 覆盖 ARM runner 上传的好包）；再由 `mac.yml` 的「产物文件名标明芯片类型」步骤改名为 `omp-studio-<版本>-AppleSilicon.dmg` / `.zip`（arm64）与 `omp-studio-<版本>-intel.dmg` / `.zip`（x64），产物检查、打包冒烟与上传只看本架构的 `release/<arch>/` 目录（所有者定命名格式，2027-01-02：文件名直接标明芯片避免拿错）；图标 `resources/icon.icns`。
 - **`files` 只写在顶层，平台下不写**：平台级的 `files` 会整个顶替顶层那份（不是合并），只剩排除规则时 electron-builder 退回 `**/*`，把整个仓库目录（`.env`、本机日志、源码、测试）打进 `app.asar`（0.4.16 出过这个事故，`--win dir` 对照实测确认）。`extraResources` 是合并的。
   - node-pty 预编译件用 `${platform}-${arch}` 宏排除别的平台，每个包只留本平台的。
-  - `scripts/check-package.ts` 在 `npm run dist` / `dist:mac` 和 mac CI 里读 `app.asar` 文件头：顶层只许 `out`、`package.json`、`node_modules`，node-pty 预编译件只许本平台的，不对就失败。
+  - `scripts/check-package.ts` 在 `npm run dist` / `dist:mac` 和三个平台 CI 里读 `app.asar` 文件头：顶层只许 `out`、`package.json`、`node_modules`，node-pty 原生模块和 `@koromix/koffi-<目标>` 原生包都只许本目标平台-架构的那一份，不对就失败。
 - 签名：`identity: "-"`（显式 ad-hoc）。依据 `app-builder-lib/out/options/macOptions.d.ts`：不设 identity 时找不到证书就跳过签名，**没有**自动 ad-hoc 回退。arm64 的可执行文件必须至少 ad-hoc 签名才能启动。
 - `hardenedRuntime: false`：同一文件说明 hardened runtime 配 ad-hoc 签名会强制库校验，node-pty 的 `pty.node` 等会加载失败。不公证也用不上。
 - `publish` 是顶层的 Windows 更新源，mac 构建一律 `--publish never`；主进程在 mac 上不检查更新，包里的 `app-update.yml` 没人读。

@@ -13,6 +13,7 @@ How to write it:
 ### Fixed
 
 - Fixed macOS launched from Finder wrongly asking to install omp after a login-shell PATH read timeout (and "I've installed it, check again" not helping): rechecking now reloads the login shell PATH and discovery also falls back to common folders such as ~/.bun/bin.
+- Fixed `v0.14.2` Apple Silicon builds that bundled the Intel koffi native library and crashed with `Cannot find the native Koffi module`: each architecture now builds and smokes in its own output folder, koffi only loads on Windows on demand, and packaging checks reject mismatched koffi binaries.
 
 ### Changed
 

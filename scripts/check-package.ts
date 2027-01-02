@@ -1,4 +1,4 @@
-// 打包后检查 app.asar 里装了什么：顶层只能是 out/、package.json、node_modules/，node-pty 只带本平台的原生模块。
+// 打包后检查 app.asar 里装了什么：顶层只能是 out/、package.json、node_modules/，node-pty 与 koffi 的原生包都只有本目标平台-架构的那一份。
 // 0.4.16 的安装包把整个仓库目录（含 .env、日志、截图）打了进去（electron-builder.yml 里 files 的注释），这里挡住再犯。
 // 用法：node scripts/check-package.ts <app.asar 路径> <平台-架构，如 win32-x64>
 import { open } from "node:fs/promises";
@@ -41,4 +41,15 @@ if (!native) {
       `build/ 有 ${Object.keys(build).join("、") || "（没有）"}`,
   );
 }
-console.log(`app.asar 检查通过：顶层 ${Object.keys(root.files ?? {}).join("、")}，node-pty 原生模块 ${target}`);
+// koffi 的原生二进制按平台拆在独立的 @koromix/koffi-<平台>-<架构> 可选依赖包里；交叉打包或错架构缓存会把别的 CPU 架构打进包。
+const koromix = root.files?.["node_modules"]?.files?.["@koromix"]?.files ?? {};
+const koffiPkgs = Object.keys(koromix).filter((name) => name.startsWith("koffi-"));
+const expectedKoffi = `koffi-${target}`;
+if (!koffiPkgs.includes(expectedKoffi) || koffiPkgs.some((name) => name !== expectedKoffi)) {
+  throw new Error(
+    `koffi 的原生模块不对（${target}）：@koromix/ 里有 ${koffiPkgs.join("、") || "（没有）"}，应该只有 ${expectedKoffi}`,
+  );
+}
+console.log(
+  `app.asar 检查通过：顶层 ${Object.keys(root.files ?? {}).join("、")}，node-pty 与 koffi 原生模块均为 ${target}`,
+);

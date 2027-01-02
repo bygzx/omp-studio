@@ -13,6 +13,7 @@ omp-studio 每个版本的变化，写给用户看。版本号按 [SemVer](https
 ### 修复
 
 - 修复 macOS 从 Finder 打开时因读取终端登录配置的 PATH 超时而误报“需要安装 omp”（点“我已安装，重新检测”也不生效）的问题：重新检测会重读登录 PATH，并自动兜底查找 `~/.bun/bin` 等常见安装目录。
+- 修复 `v0.14.2` 部分 Apple Silicon 安装包混入 Intel 版 koffi 原生模块导致启动报 `Cannot find the native Koffi module` 的问题：各架构在独立目录打包与冒烟、杜绝交叉覆盖，同时 koffi 改为只在 Windows 调用时加载，打包检查会严格拦截错架构原生模块。
 
 ### 变更
 

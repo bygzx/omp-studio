@@ -68,15 +68,14 @@ win:
       arch: x64
   # 不签名，但要改 exe 资源：图标和版本信息才会写进 exe（signAndEditExecutable: false 会连图标一起跳过）。
   signExecutable: false
-# macOS：只出 Apple 芯片（arm64），不公证，不自动更新（见 docs/architecture/mac.md）。
+# macOS：不公证、不自动更新（见 docs/architecture/mac.md）；arch 由 CLI 的 --arm64 / --x64 决定，
+# 不在 mac.target 里写死 arch: arm64（写死会让 --x64 同时打出 arm64 包，在 Intel runner 上把别架构的原生库打进去并覆盖上传）。
 mac:
   icon: resources/icon.icns
   category: public.app-category.developer-tools
   target:
     - target: dmg
-      arch: arm64
     - target: zip
-      arch: arm64
   # 菜单栏模板图（文件名带 Template：macOS 按菜单栏明暗自动反色）。
   extraResources:
     - from: resources/trayTemplate.png

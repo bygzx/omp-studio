@@ -54,7 +54,7 @@ omp 把回答里单独一行的 `<iframe src>` 发成 TSP `web` 节点（[tsp-mi
 ## 子进程和原生调用
 
 - 启动子进程不用 `shell: true`，不把用户输入拼进命令字符串，参数一律用数组（`shell-true`）。
-- 原生调用用 koffi，只在 `src/main/platform/win32/ffi.ts` 里 `koffi.load`（oxlint `no-restricted-imports`，那个文件除外）。
+- 原生调用用 koffi，只在 `src/main/platform/win32/ffi.ts` 里 `koffi.load`（oxlint `no-restricted-imports`，那个文件除外）；koffi 通过 `createRequire` 在 `loadWin32()` 里按需懒加载，非 Windows 平台即使 import 了该文件也不会加载 koffi 原生库。
 - 不装 `@oh-my-pi/pi-coding-agent` npm 包，RPC 类型从官方 tag 拷贝（oxlint `no-restricted-imports`，账号扩展目录除外），见 [omp-boundaries.md](omp-boundaries.md)「协议」。
 - 依赖写确切版本（`.npmrc` 的 `save-exact=true`）。
 
