@@ -10,6 +10,14 @@ How to write it:
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed macOS launched from Finder wrongly asking to install omp after a login-shell PATH read timeout (and "I've installed it, check again" not helping): rechecking now reloads the login shell PATH and discovery also falls back to common folders such as ~/.bun/bin.
+
+### Changed
+
+- macOS download filenames now name the chip family directly (`AppleSilicon` for Apple silicon Macs and `intel` for Intel Macs) instead of leaving x64 unsuffixed.
+
 ## [0.14.2] - 2027-01-02
 
 ### Fixed

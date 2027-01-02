@@ -51,6 +51,7 @@ function harness(
   onPath: { kind: "none" } | { kind: "script"; path: string } | { kind: "exe"; install: OmpInstall },
   reuseDir?: string,
   spawnsReady: Promise<void> = Promise.resolve(),
+  refreshPath?: () => Promise<void>,
 ): Harness & { lookups: string[] } {
   const dir = reuseDir ?? path.join(scratch, `用例 ${++counter}`);
   const statuses: OmpStatus[] = [];
@@ -84,6 +85,7 @@ function harness(
       lookups.push("gate");
       return spawnsReady;
     },
+    ...(refreshPath && { refreshPath }),
   };
   return { manager: new OmpManager(deps), statuses, userPathAdds, stateFile: deps.stateFile, lookups };
 }
@@ -96,6 +98,27 @@ const ternExe: OmpInstall = {
 };
 
 describe("OmpManager", () => {
+  it("missing 时点重新检测（retry）先调 refreshPath 重读登录 shell PATH，再重扫找到用户已装的 omp", async () => {
+    const slot: { kind: "none" } | { kind: "exe"; install: OmpInstall } = { kind: "none" };
+    const order: string[] = [];
+    const install: OmpInstall = {
+      path: "/fake/home/.bun/bin/omp",
+      version: "19.9.2",
+      manager: { id: "omp-studio", name: "omp-studio" },
+    };
+    const h = harness(slot, undefined, Promise.resolve(), async () => {
+      order.push("refreshPath");
+      Object.assign(slot, { kind: "exe", install });
+    });
+    await h.manager.start();
+    expect(h.manager.status.state).toBe("missing");
+    expect(order).toEqual([]);
+
+    await h.manager.retry();
+    expect(order).toEqual(["refreshPath"]);
+    expect(h.manager.status).toMatchObject({ state: "ready", path: install.path, version: "19.9.2" });
+  });
+
   it("does not look for omp or run it before the startup preparation (spawn gate) is done", async () => {
     const gate = Promise.withResolvers<void>();
     const h = harness({ kind: "exe", install: ternExe }, undefined, gate.promise);

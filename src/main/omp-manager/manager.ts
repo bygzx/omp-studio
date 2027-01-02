@@ -35,6 +35,8 @@ export interface ManagerDeps {
   runUpdate(exePath: string): Promise<OmpUpgradeResult>;
   /** 发现流程（查 PATH、跑 `omp --version`）开始前要等的启动准备（platform/spawn-gate.ts）：ready 之前起不了任何 omp。 */
   spawnsReady(): Promise<void>;
+  /** 用户点“重新检测”（retry）时在重扫 PATH 前重新读一次登录 shell 的 PATH（mac / Linux）；不提供则不额外刷新。 */
+  refreshPath?(): Promise<void>;
 }
 
 /** 后台更新的检查间隔。 */
@@ -384,6 +386,7 @@ export class OmpManager {
       delete state.takeover[takeoverKey(status.path)];
       await writeState(this.#deps.stateFile, state);
     }
+    await this.#deps.refreshPath?.();
     return this.start();
   }
 

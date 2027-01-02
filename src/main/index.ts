@@ -68,7 +68,7 @@ if (!app.requestSingleInstanceLock()) {
     // 账号型 provider 的扩展写进 omp 的扩展目录：之后起的 omp 进程自动加载它。
     holdSpawnsUntil(prepareAccountExtension());
     // mac / Linux 从桌面启动时 PATH 缺用户 shell 配置里加的目录：补上登录 shell 的 PATH，之后起的 omp / git / gh 才找得到。
-    // Windows 不执行，最多等 3 秒。
+    // Windows 不执行，最多等 10 秒。
     holdSpawnsUntil(fixLoginPath());
     registerIpcHandlers();
     createMainWindow();

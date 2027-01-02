@@ -33,9 +33,11 @@ jobs:
       matrix:
         include:
           - arch: arm64
+            label: AppleSilicon
             runner: macos-26
             target: darwin-arm64
           - arch: x64
+            label: intel
             runner: macos-26-intel
             target: darwin-x64
     runs-on: ${{ matrix.runner }}
@@ -75,6 +77,23 @@ jobs:
 
       - name: 打包（ad-hoc 签名）
         run: npx electron-builder --mac --${{ matrix.arch }} --publish never
+
+      # 安装包文件名直接写芯片类型（AppleSilicon / intel）：不带后缀的 dmg 容易被 Intel 或 Apple 芯片用户拿错。
+      - name: 产物文件名标明芯片类型
+        shell: bash
+        run: |
+          set -euo pipefail
+          ver=$(node -p "require('./package.json').version")
+          label="${{ matrix.label }}"
+          shopt -s nullglob
+          files=(release/*.dmg release/*.zip)
+          if [ "${#files[@]}" -eq 0 ]; then echo "no dmg/zip produced" >&2; exit 1; fi
+          for f in "${files[@]}"; do
+            ext="${f##*.}"
+            stem="$(basename "$f")"; stem="${stem%.*}"; stem="${stem%-mac}"; stem="${stem%-arm64}"
+            if [ "$stem" != "omp-studio-${ver}" ]; then echo "unexpected artifact name: $f" >&2; exit 1; fi
+            mv "$f" "release/omp-studio-${ver}-${label}.${ext}"
+          done
 
       # 包里该有的东西：app.asar 只有 out/、package.json、node_modules/（scripts/check-package.ts），
       # node-pty 的本平台预编译件、spawn-helper 带执行位、签名有效。

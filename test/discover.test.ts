@@ -40,6 +40,31 @@ describe("findOmpOnPath", () => {
     expect(await findOmpOnPath({ PATH: empty })).toBeNull();
   });
 
+  it.runIf(!isWindows)(
+    "PATH 里没有 omp 时兜底查 ~/.bun/bin 与 ~/.local/bin（登录 shell PATH 读取失败也能找到）",
+    async () => {
+      const empty = await dirWith("没有 omp 的空 PATH", []);
+      const fakeHome = path.join(scratch, "兜底 fake home");
+      await mkdir(path.join(fakeHome, ".bun", "bin"), { recursive: true });
+      await writeFile(path.join(fakeHome, ".bun", "bin", "omp"), "", { mode: 0o755 });
+      const foundBun = await findOmpOnPath({ PATH: empty, HOME: fakeHome });
+      expect(foundBun).toBe(path.join(fakeHome, ".bun", "bin", "omp"));
+
+      await rm(path.join(fakeHome, ".bun", "bin", "omp"));
+      await mkdir(path.join(fakeHome, ".local", "bin"), { recursive: true });
+      await writeFile(path.join(fakeHome, ".local", "bin", "omp"), "", { mode: 0o755 });
+      expect(await findOmpOnPath({ PATH: empty, HOME: fakeHome })).toBe(path.join(fakeHome, ".local", "bin", "omp"));
+    },
+  );
+
+  it.runIf(!isWindows)("兜底目录不抢占 PATH 里更靠前的 omp", async () => {
+    const pathDir = await dirWith("PATH 优先目录", ["omp"]);
+    const fakeHome = path.join(scratch, "优先级 home");
+    await mkdir(path.join(fakeHome, ".bun", "bin"), { recursive: true });
+    await writeFile(path.join(fakeHome, ".bun", "bin", "omp"), "", { mode: 0o755 });
+    expect(await findOmpOnPath({ PATH: pathDir, HOME: fakeHome })).toBe(path.join(pathDir, "omp"));
+  });
+
   it.runIf(isWindows)("reads the variables case-insensitively, as Windows does (`Path`, `PathExt`)", async () => {
     const dir = await dirWith("大小写", ["omp.exe"]);
     expect(await findOmpOnPath({ Path: dir, PathExt: ".EXE" })).toBe(path.join(dir, "omp.exe"));

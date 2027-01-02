@@ -12,7 +12,7 @@ npm run dist:mac
 
 `electron-builder.yml` 的 `mac:` 段：
 
-- 目标 `dmg` + `zip`；`mac.target` 默认写 `arm64`，CI 用 `electron-builder --mac --<arch>` 分别打两种架构。arm64 产物带 `-arm64`，x64 产物名不带架构（`omp-studio-<版本>.dmg` / `omp-studio-<版本>-mac.zip`）；图标 `resources/icon.icns`。
+- 目标 `dmg` + `zip`；`mac.target` 默认写 `arm64`，CI 用 `electron-builder --mac --<arch>` 分别打两种架构。打包后由 `mac.yml` 的「产物文件名标明芯片类型」步骤统一改名为 `omp-studio-<版本>-AppleSilicon.dmg` / `.zip`（arm64）与 `omp-studio-<版本>-intel.dmg` / `.zip`（x64），不用 electron-builder 默认的不带后缀 x64 名（所有者定，2027-01-02：避免分不清 Intel 和 Apple 芯片）；图标 `resources/icon.icns`。
 - **`files` 只写在顶层，平台下不写**：平台级的 `files` 会整个顶替顶层那份（不是合并），只剩排除规则时 electron-builder 退回 `**/*`，把整个仓库目录（`.env`、本机日志、源码、测试）打进 `app.asar`（0.4.16 出过这个事故，`--win dir` 对照实测确认）。`extraResources` 是合并的。
   - node-pty 预编译件用 `${platform}-${arch}` 宏排除别的平台，每个包只留本平台的。
   - `scripts/check-package.ts` 在 `npm run dist` / `dist:mac` 和 mac CI 里读 `app.asar` 文件头：顶层只许 `out`、`package.json`、`node_modules`，node-pty 预编译件只许本平台的，不对就失败。

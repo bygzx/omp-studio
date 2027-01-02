@@ -6,6 +6,7 @@ import { emitEvent } from "../ipc/events.ts";
 import { findOmpOnPath, inspectOmp, type OmpInstall } from "../omp/discover.ts";
 import { addToUserPath, pathContains, readUserPath } from "../platform/win32/user-path.ts";
 import { spawnsReady } from "../platform/spawn-gate.ts";
+import { fixLoginPath } from "../platform/darwin/login-path.ts";
 import { startupCache } from "../service/startup-cache-instance.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { OmpManager, runOmpUpdate, type ManagerDeps, type UserPathAccess } from "./manager.ts";
@@ -71,6 +72,7 @@ export function ompManager(): OmpManager {
     emit: (status) => emitEvent("ompStatus", status),
     runUpdate: runOmpUpdate,
     spawnsReady,
+    refreshPath: () => fixLoginPath(),
     ...testOverride(),
   });
   return manager;

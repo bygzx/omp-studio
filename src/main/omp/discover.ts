@@ -42,7 +42,9 @@ export async function findOmpOnPath(env: NodeJS.ProcessEnv = process.env): Promi
   // Windows 上环境变量名不区分大小写，常见的是 `Path`。
   const read = (name: string) =>
     env[Object.keys(env).find((key) => (isWindows ? key.toUpperCase() === name : key === name)) ?? name];
-  const dirs = (read("PATH") ?? "").split(path.delimiter).filter(Boolean);
+  const pathDirs = (read("PATH") ?? "").split(path.delimiter).filter(Boolean);
+  // mac / Linux 兜底目录排在所有 PATH 目录之后：不改变“终端里第一个命中”的语义，只在登录 shell PATH 没读到或 PATH 里没有 omp 时补位。
+  const dirs = isWindows ? pathDirs : [...new Set([...pathDirs, ...fallbackPosixBinDirs(env)])];
   const extensions = isWindows ? (read("PATHEXT") ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean) : [""];
   for (const dir of dirs) {
     for (const ext of extensions) {
@@ -60,6 +62,16 @@ export async function findOmpOnPath(env: NodeJS.ProcessEnv = process.env): Promi
     }
   }
   return null;
+}
+
+/** 登录 shell 脚本里写进 rc 文件的常见安装目录（bun、~/.local/bin、Apple Silicon / Intel Homebrew）。 */
+function fallbackPosixBinDirs(env: NodeJS.ProcessEnv): string[] {
+  const home = env["HOME"];
+  return [
+    ...(home !== undefined && home !== "" ? [path.join(home, ".bun", "bin"), path.join(home, ".local", "bin")] : []),
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+  ];
 }
 
 /** 一个 omp 可执行文件此刻的身份：路径、大小、修改时间都没变，就当它的 `omp --version` 也没变。 */

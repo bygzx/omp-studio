@@ -85,7 +85,7 @@ IPC（`src/shared/ipc.ts`，参数上限在 `limits`、校验在 `input.ts`）�
 
 ### macOS / Linux 的 PATH
 
-- 从 Finder 启动时 PATH 只有 `/usr/bin:/bin:/usr/sbin:/sbin`；Linux 从桌面启动时 PATH 来自桌面会话，通常没读过 `~/.bashrc` / `~/.zshrc`，bun 这类写进 rc 文件的目录不在里面。`platform/darwin/login-path.ts`：`app.whenReady` 之后、`registerIpcHandlers` 之前 `await fixLoginPath()`：`$SHELL`（没有就 mac 的 `/bin/zsh`、Linux 的 `/bin/bash`）`-ilc` 打印带前后标记的 `$PATH`，标记之间的内容合并进 `process.env.PATH`（登录 shell 的条目在前，去重）。有超时，超时或失败记日志后继续用原 PATH。Windows 不执行。mac **没有实测（推测）**；Linux 见 `linux.md`。
+- 从 Finder 启动时 PATH 只有 `/usr/bin:/bin:/usr/sbin:/sbin`；Linux 从桌面启动时 PATH 来自桌面会话，通常没读过 `~/.bashrc` / `~/.zshrc`，bun 这类写进 rc 文件的目录不在里面。`platform/darwin/login-path.ts`：`app.whenReady` 后通过 `holdSpawnsUntil(fixLoginPath())` 执行（不挡首帧，起 omp/git 等子进程前等它结束）：`$SHELL`（没有就 mac 的 `/bin/zsh`、Linux 的 `/bin/bash`）`-ilc` 打印带前后标记的 `$PATH`，标记之间的内容合并进 `process.env.PATH`（登录 shell 的条目在前，去重，幂等可重跑）。超时上限 **10 秒**；超时或失败记 WARN 后继续用原 PATH。Windows 不执行。用户点 omp 准备页的「我已安装，重新检测」（`OmpManager.retry()`）时先调 `refreshPath` 重跑 `fixLoginPath` 再重扫（`spawn-gate` 本身只在启动等一次，不重读 PATH）；找 omp 时另有 `discover.ts` 的常见目录兜底。实测（macOS 25.6 arm64，x64 包在 Rosetta 下跑）：`zsh -ilc` 冷启动初始化约 1.9–2.3 秒，原先 3 秒超时在磁盘冷缓存/启动并发下会超时导致找不到 `~/.bun/bin/omp`；Linux 见 `linux.md`。
 - 内置终端的 shell 在 POSIX 上带 `-l`（登录 shell），读 `~/.zprofile` 等。
 
 ## 数据通路

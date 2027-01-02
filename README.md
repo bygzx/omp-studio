@@ -32,7 +32,7 @@ Prefer to stay in a terminal? [Tern](https://stencil.so/tern), Stencil's own ter
 
 | Windows (x64) | macOS Apple silicon (arm64) | macOS Intel (x64) | Linux (x64) |
 | --- | --- | --- | --- |
-| [`omp-studio-<version>-setup.exe`](https://github.com/hbf303/omp-studio/releases/latest) | [`omp-studio-<version>-arm64.dmg`](https://github.com/hbf303/omp-studio/releases/latest)<br>[`omp-studio-<version>-arm64-mac.zip`](https://github.com/hbf303/omp-studio/releases/latest) | [`omp-studio-<version>.dmg`](https://github.com/hbf303/omp-studio/releases/latest)<br>[`omp-studio-<version>-mac.zip`](https://github.com/hbf303/omp-studio/releases/latest) | [`omp-studio-<version>-x86_64.AppImage`](https://github.com/hbf303/omp-studio/releases/latest) |
+| [`omp-studio-<version>-setup.exe`](https://github.com/hbf303/omp-studio/releases/latest) | [`omp-studio-<version>-AppleSilicon.dmg`](https://github.com/hbf303/omp-studio/releases/latest)<br>[`omp-studio-<version>-AppleSilicon.zip`](https://github.com/hbf303/omp-studio/releases/latest) | [`omp-studio-<version>-intel.dmg`](https://github.com/hbf303/omp-studio/releases/latest)<br>[`omp-studio-<version>-intel.zip`](https://github.com/hbf303/omp-studio/releases/latest) | [`omp-studio-<version>-x86_64.AppImage`](https://github.com/hbf303/omp-studio/releases/latest) |
 
 ### System requirements
 

@@ -47,7 +47,7 @@
 
 | Windows（x64） | macOS Apple 芯片（arm64） | macOS Intel（x64） | Linux（x64） |
 | --- | --- | --- | --- |
-| [`omp-studio-<版本>-setup.exe`](https://github.com/hbf303/omp-studio/releases/latest) | [`omp-studio-<版本>-arm64.dmg`](https://github.com/hbf303/omp-studio/releases/latest)<br>[`omp-studio-<版本>-arm64-mac.zip`](https://github.com/hbf303/omp-studio/releases/latest) | [`omp-studio-<版本>.dmg`](https://github.com/hbf303/omp-studio/releases/latest)<br>[`omp-studio-<版本>-mac.zip`](https://github.com/hbf303/omp-studio/releases/latest) | [`omp-studio-<版本>-x86_64.AppImage`](https://github.com/hbf303/omp-studio/releases/latest) |
+| [`omp-studio-<版本>-setup.exe`](https://github.com/hbf303/omp-studio/releases/latest) | [`omp-studio-<版本>-AppleSilicon.dmg`](https://github.com/hbf303/omp-studio/releases/latest)<br>[`omp-studio-<版本>-AppleSilicon.zip`](https://github.com/hbf303/omp-studio/releases/latest) | [`omp-studio-<版本>-intel.dmg`](https://github.com/hbf303/omp-studio/releases/latest)<br>[`omp-studio-<版本>-intel.zip`](https://github.com/hbf303/omp-studio/releases/latest) | [`omp-studio-<版本>-x86_64.AppImage`](https://github.com/hbf303/omp-studio/releases/latest) |
 
 ### 系统要求
 
