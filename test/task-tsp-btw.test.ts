@@ -177,7 +177,15 @@ describe("TaskPool · TSP 任务的 /btw（假 omp 严格回放）", () => {
     expect(records.map((record) => record.id)).toEqual([ids.pong]);
 
     // 路线 B 只发主输入框 /btw、原生卡的 btw-reply action、追问编辑器 send，不发旧弹窗的 select / follow-up / edit / close。
-    const received = readLog(run.log).filter((record) => record.verb === "e" && record.body?.["ev"] !== "ack");
+    // #askFollowUp 把追问写进 pty 即返回；假 omp 把第 3 条输入写进日志比切卡树慢（Windows 上实测漏读第 3 条）。
+    // 先等第 3 条输入事件落日志再精确比对：比对要求恰好这 3 条且顺序逐字相同，错误事件不会因此蒙混过关。
+    const readInputEvents = () =>
+      readLog(run.log).filter((record) => record.verb === "e" && record.body?.["ev"] !== "ack");
+    const logDeadline = Date.now() + 10_000;
+    while (readInputEvents().length < 3 && Date.now() < logDeadline) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    const received = readInputEvents();
     expect(received.map((record) => [record.body?.["ev"], record.body?.["act"] ?? record.body?.["text"]])).toEqual([
       ["send", "/btw Reply with exactly the word: pong"],
       ["action", "btw-reply"],
