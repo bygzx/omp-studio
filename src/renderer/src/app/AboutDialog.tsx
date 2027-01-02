@@ -15,7 +15,7 @@ import { reportError } from "../ui/errors.ts";
 import { PiMark } from "../ui/PiMark.tsx";
 
 /** 报告问题的落点：本仓库的 Issues（选模板页）。 */
-const issuesUrl = "https://github.com/DawnJson/omp-studio/issues/new/choose";
+const issuesUrl = "https://github.com/hbf303/omp-studio/issues/new/choose";
 
 /** 标志每像素占几个 CSS 像素。 */
 const MARK_SCALE = 4;

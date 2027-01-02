@@ -1,6 +1,6 @@
 # macOS 版：打包与分发
 
-只出 Apple 芯片（arm64）、不公证、不自动更新。**本仓库没有 Mac 真机**：能在 mac 上验证的只有 GitHub Actions 的 macOS 机器（"CI"一节），其余标"未实测"的是依据 electron-builder 26 的源码和类型文档推的。
+出 Apple 芯片（arm64）和 Intel（x64）两种包，不公证、不自动更新。**本仓库没有 Mac 真机**：能在 mac 上验证的只有 GitHub Actions 的 macOS 机器（"CI"一节），其余标"未实测"的是依据 electron-builder 26 的源码和类型文档推的。
 
 ## 打包
 
@@ -12,7 +12,7 @@ npm run dist:mac
 
 `electron-builder.yml` 的 `mac:` 段：
 
-- 目标 `dmg` + `zip`，只有 arm64；图标 `resources/icon.icns`。
+- 目标 `dmg` + `zip`；`mac.target` 默认写 `arm64`，CI 用 `electron-builder --mac --<arch>` 分别打两种架构。arm64 产物带 `-arm64`，x64 产物名不带架构（`omp-studio-<版本>.dmg` / `omp-studio-<版本>-mac.zip`）；图标 `resources/icon.icns`。
 - **`files` 只写在顶层，平台下不写**：平台级的 `files` 会整个顶替顶层那份（不是合并），只剩排除规则时 electron-builder 退回 `**/*`，把整个仓库目录（`.env`、本机日志、源码、测试）打进 `app.asar`（0.4.16 出过这个事故，`--win dir` 对照实测确认）。`extraResources` 是合并的。
   - node-pty 预编译件用 `${platform}-${arch}` 宏排除别的平台，每个包只留本平台的。
   - `scripts/check-package.ts` 在 `npm run dist` / `dist:mac` 和 mac CI 里读 `app.asar` 文件头：顶层只许 `out`、`package.json`、`node_modules`，node-pty 预编译件只许本平台的，不对就失败。
@@ -43,12 +43,12 @@ xattr -cr /Applications/omp-studio.app
 
 ## CI（`.github/workflows/mac.yml`）
 
-推 `main`、推 `v*` tag 或手动触发时，在 `macos-15`（arm64）上依次跑：类型检查、全量单测、构建、一条 e2e 冒烟（`tsp.e2e.ts` 的"完整一轮"）、打 ad-hoc 签名的 dmg + zip、检查产物，产物保留为构建产物。推 tag 时用 `scripts/publish-release.ts` 把 dmg / zip 传到 GitHub Release（Windows 安装包由本机推 tag 后用同一个脚本传）。公开仓库的 macOS 机器不计费，所以每次推送都跑；同一分支连推时取消旧的（`concurrency`）。
+推 `main`、推 `v*` tag 或手动触发时，在矩阵 `macos-26`（arm64）和 `macos-26-intel`（x64）上各自依次跑：检查、全量单测、构建、一条 e2e 冒烟（`tsp.e2e.ts` 的"完整一轮"）、打 ad-hoc 签名的 dmg + zip、检查产物、打包版冒烟，产物保留为构建产物。推 tag 时用 `scripts/publish-release.ts` 把 dmg / zip 传到 GitHub Release（Windows 安装包由本机推 tag 后用同一个脚本传）。公开仓库的 macOS 机器不计费，所以每次推送都跑；同一分支连推时取消旧的（`concurrency`）。
 
 CI 实测确认：
 
-- arm64 的 Electron 44 和 Node 24 都能加载 node-pty 1.1.0 的 `darwin-arm64` 预编译件（补了 spawn-helper 执行位之后）。
-- 包里 node-pty 预编译件只有 `darwin-arm64`，`spawn-helper` 带执行位。
+- arm64 和 x64 的 Electron 44 和 Node 24 都能加载 node-pty 1.1.0 的 `darwin-arm64` / `darwin-x64` 预编译件（补了 spawn-helper 执行位之后）。
+- 每个包里的 node-pty 预编译件只有本机架构那份，`spawn-helper` 带执行位。
 - `codesign --verify --deep --strict` 通过，`Signature=adhoc`、`Identifier=dev.omp-studio.app`。
 - 结束 rpc-ui 进程树（`omp-connection.test.ts` 的强杀用例）。被杀的孙进程由 launchd 收养后异步回收，回收前 `kill(pid, 0)` 仍然成功，断言要等一会儿。
 
@@ -65,7 +65,7 @@ CI 实测确认：
 |---|---|---|
 | 进程结束、主进程被强杀的兜底 | `ps` 列进程树逐个 SIGKILL；每个 omp / pty 一个 `sh` 看门狗（和 Linux 共用） | `terminal.md` "POSIX（macOS / Linux）的进程结束和看门狗" |
 | Finder 启动时的 PATH | 启动时用 `$SHELL -ilc` 取 PATH 合并进来（和 Linux 共用） | `terminal.md` "macOS / Linux 的 PATH" |
-| 自管 omp | 下载 `macos-arm64` 构建；没有"加入 PATH" | `omp-install.md` "macOS" 一节 |
+| 自管 omp | 按架构下载 `macos-arm64` 或 `macos-x86_64` 构建；没有"加入 PATH" | `omp-install.md` "macOS" 一节 |
 | 自动更新 | 关掉，关于页提示手动下载 | `auto-update.md` "macOS" 一节 |
 | 窗口、菜单、菜单栏图标 | 红黄绿三键 `trafficLightPosition`；应用菜单只放 app / file / edit / window 四个 role 菜单（不放 view，免得抢 ⌘R） | spec §3.1 |
 | 窗口淡入淡出 | 同 Windows。没验证 mac 上透明窗口在淡入的几百毫秒里会不会接住点击 | spec §2.6"窗口出现 / 消失" |

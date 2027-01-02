@@ -109,7 +109,7 @@ Tern 换 exe 时，已经在跑的 omp-studio 子进程不受影响，下一次�
 
 以下都是读代码和 Electron 文档的推测，没有 Mac 真机验证；能抽成纯函数的部分有单测（`test/omp-manager-install.test.ts`）。
 
-- **构建服务**：`buildTarget()` 在 mac 上返回 `macos-arm64`（只出 Apple 芯片）。调查时请求 `latest/macos-arm64?channel=stable` 返回 200，资产名 `omp-darwin-arm64`，是没有扩展名的裸二进制（推测，没下载验证）。
+- **构建服务**：`buildTarget()` 按 `process.arch` 在 mac 上返回 `macos-arm64` 或 `macos-x86_64`（`build-service.ts`）。两个 target 请求 `latest/<target>?channel=stable` 都返回 200，资产是没有扩展名的裸二进制（Intel 二进制未在 Intel 真机下载运行验证）。
 - **自管目录**：`~/Library/Application Support/omp-studio/omp/`（`index.ts` 的 `managedRoot()`）。布局无扩展名：`versions/<版本>`、`bin/omp`。
 - **执行位**：下载或打补丁得到的文件是 0644，`installBuild` 在 POSIX 上对 `versions/<版本>` 和换进 `bin/omp` 的临时文件都加执行位，没有这一步 spawn 会 `EACCES`。Windows 不动。
 - **换二进制**：沿用"先复制到临时名、旧的改名成 `.omp.old-<时间戳>`、新的改名到位"。POSIX 上改名运行中的文件同样安全。临时名跟随 `bin` 里文件名。

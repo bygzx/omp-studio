@@ -14,6 +14,10 @@ How to write it:
 
 - The background jobs window has a close button (×) in its top-right corner: omp 19.8's jobs sheet has no footer close action, so clicking × closes the window while jobs keep running.
 
+### Changed
+
+- The repository link in Settings → About and the "Report an issue" action in the "About & feedback" dialog now point to `hbf303/omp-studio`, which Windows and Linux also check for app updates.
+
 ## [0.14.1] - 2026-12-31
 
 ### Fixed

@@ -7,11 +7,11 @@
     <a href="#下载">下载</a> ·
     <a href="docs/architecture/">文档</a> ·
     <a href="CHANGELOG.md">更新日志</a> ·
-    <a href="https://github.com/DawnJson/omp-studio/issues">反馈</a>
+    <a href="https://github.com/hbf303/omp-studio/issues">反馈</a>
   </p>
   <p>
     <img src="https://img.shields.io/badge/Windows-x64-0078D4?logo=windows&logoColor=white" alt="Windows x64">
-    <img src="https://img.shields.io/badge/macOS-Apple%20Silicon-000000?logo=apple&logoColor=white" alt="macOS Apple Silicon">
+    <img src="https://img.shields.io/badge/macOS-Apple%20Silicon%20%26%20Intel-000000?logo=apple&logoColor=white" alt="macOS Apple 芯片和 Intel">
     <img src="https://img.shields.io/badge/Electron-44-47848F?logo=electron&logoColor=white" alt="Electron 44">
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT"></a>
   </p>
@@ -24,7 +24,7 @@
 - **跑的就是 omp 本身。** 每个任务在伪终端里运行交互式 omp，界面按 omp 经 TSP 协议（Tern 用的同一套协议）发来的内容绘制。子代理、待办板、审批、提问、`/btw` 和斜杠命令的行为与终端版一致，不是在 RPC 上另做一套。
 - **不用迁移。** 登录、设置和会话都在 `~/.omp`。终端里开过的会话出现在侧栏里，在应用里改的设置终端版同样生效。
 - **围绕 agent 的桌面工作流。** 按项目分组的任务、按行暂存并能生成提交信息的评审面板、分支菜单、worktree、内置终端、文件面板、托盘常驻和系统通知。
-- **优先为 Windows 打造。** 不需要 WSL。omp 子进程放在 Windows 的 Job Object 里，应用崩溃也不会留下 omp 进程。也支持 macOS（Apple 芯片）和 Linux（x64 AppImage）。
+- **优先为 Windows 打造。** 不需要 WSL。omp 子进程放在 Windows 的 Job Object 里，应用崩溃也不会留下 omp 进程。也支持 macOS（Apple 芯片和 Intel）和 Linux（x64 AppImage）。
 
 更喜欢待在终端里？Stencil 官方的终端 [Tern](https://stencil.so/tern) 也能原生显示 omp。omp-studio 面向想要一个桌面应用来用 omp 的人。
 
@@ -45,22 +45,22 @@
 
 ## 下载
 
-| Windows（x64） | macOS（Apple 芯片） | Linux（x64） |
-| --- | --- | --- |
-| [`omp-studio-<版本>-setup.exe`](https://github.com/DawnJson/omp-studio/releases/latest) | [`omp-studio-<版本>-arm64.dmg`](https://github.com/DawnJson/omp-studio/releases/latest)<br>[`omp-studio-<版本>-arm64-mac.zip`](https://github.com/DawnJson/omp-studio/releases/latest) | [`omp-studio-<版本>-x86_64.AppImage`](https://github.com/DawnJson/omp-studio/releases/latest) |
+| Windows（x64） | macOS Apple 芯片（arm64） | macOS Intel（x64） | Linux（x64） |
+| --- | --- | --- | --- |
+| [`omp-studio-<版本>-setup.exe`](https://github.com/hbf303/omp-studio/releases/latest) | [`omp-studio-<版本>-arm64.dmg`](https://github.com/hbf303/omp-studio/releases/latest)<br>[`omp-studio-<版本>-arm64-mac.zip`](https://github.com/hbf303/omp-studio/releases/latest) | [`omp-studio-<版本>.dmg`](https://github.com/hbf303/omp-studio/releases/latest)<br>[`omp-studio-<版本>-mac.zip`](https://github.com/hbf303/omp-studio/releases/latest) | [`omp-studio-<版本>-x86_64.AppImage`](https://github.com/hbf303/omp-studio/releases/latest) |
 
 ### 系统要求
 
 | | Windows | macOS | Linux |
 | --- | --- | --- | --- |
 | 系统 | Windows 10 / 11 | macOS 13 Ventura 起 | 在 Ubuntu 24.04 上构建和测试（CI） |
-| 芯片 | x64 | Apple 芯片（arm64） | x64 |
+| 芯片 | x64 | Apple 芯片（arm64）或 Intel（x64） | x64 |
 
 - **Windows**：双击安装包，按向导点下一步（欢迎、许可协议、安装位置，默认装到当前用户目录，不需要管理员权限）。安装包未签名，第一次运行时在 SmartScreen 里点"更多信息 → 仍要运行"。
 - **macOS**：把 `omp-studio.app` 拖进"应用程序"。包是 ad-hoc 签名，第一次打开前在终端执行 `xattr -cr /Applications/omp-studio.app`，或者在 系统设置 → 隐私与安全性 里点"仍要打开"。
 - **Linux**：`chmod +x omp-studio-<版本>-x86_64.AppImage` 后直接运行，不需要装 libfuse2，之后自动更新。关窗口不会停任务，退出按 Ctrl+Q 或用托盘菜单。Ubuntu 24.04 的 AppArmor 不许 Chromium 沙箱建 user namespace，应用会关着沙箱启动；想开着沙箱，[`docs/architecture/linux.md`](docs/architecture/linux.md) 里有对应的 AppArmor 配置。
 
-暂不支持 Intel 芯片的 Mac。遇到问题或有建议，欢迎在 [Issues](https://github.com/DawnJson/omp-studio/issues) 反馈。
+遇到问题或有建议，欢迎在 [Issues](https://github.com/hbf303/omp-studio/issues) 反馈。
 
 ## 功能
 
@@ -104,7 +104,7 @@ omp-studio 启动时在 PATH 上找 omp。由它管理的 omp 每小时检查一
 | 问题 | 解决 |
 | --- | --- |
 | 启动时提示"检测到脚本形式的 omp" | PATH 上第一个 omp 是 npm 等方式生成的 `omp.cmd`，omp-studio 只启动 `.exe`。点"由 omp-studio 管理"，另装的官方版会排到 PATH 最前面，原来那份保留。 |
-| 怎么更新 omp-studio | Windows：启动 10 秒后自动检查一次，之后每小时一次，也可以点 设置 → 关于 → 检查更新；新版本在后台下载（只下载变了的部分），下好后侧栏 `设置` 旁边出现"新版本"标签，点它重启并安装，或者不管它，下次退出软件时自动安装。显示"这个版本没有配置更新源"时（0.4.16 及以前的版本），从 [Releases](https://github.com/DawnJson/omp-studio/releases/latest) 下载新版安装包运行一次。macOS：从 Releases 下载新版本替换。 |
+| 怎么更新 omp-studio | Windows：启动 10 秒后自动检查一次，之后每小时一次，也可以点 设置 → 关于 → 检查更新；新版本在后台下载（只下载变了的部分），下好后侧栏 `设置` 旁边出现"新版本"标签，点它重启并安装，或者不管它，下次退出软件时自动安装。显示"这个版本没有配置更新源"时（0.4.16 及以前的版本），从 [Releases](https://github.com/hbf303/omp-studio/releases/latest) 下载新版安装包运行一次。macOS：从 Releases 下载新版本替换。 |
 | 怎么报告问题 | 先在 设置 → 关于 → 问题排查 里点"导出诊断信息…"，文件含版本、系统、omp 状态和最近 3 天的日志，用户名、家目录和 key 已去掉。再按 `Ctrl+K` → 关于与反馈 → 报告问题，按模板填写，把文件拖进"诊断信息"框。截图里的模型提供商账户信息先打码。 |
 | 数据存在哪里 | 登录、模型、设置和会话都在 `~/.omp`，与终端版 omp 共用。 |
 

@@ -34,7 +34,7 @@ test("关于页显示当前版本；开发版不检查更新（原因在灰着�
     await repo.click();
     await expect
       .poll(() => app.evaluate(() => (globalThis as unknown as { openedUrls: string[] }).openedUrls))
-      .toEqual(["https://github.com/DawnJson/omp-studio"]);
+      .toEqual(["https://github.com/hbf303/omp-studio"]);
 
     // 900 宽、中英文下这一行都不越界（名字 + 图标 + 版本 + 更新状态 + 检查按钮）。
     await page.setViewportSize({ width: 900, height: 800 });

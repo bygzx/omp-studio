@@ -14,7 +14,7 @@ import { useAsyncAction } from "./use-async-action.ts";
 import { useInstallUpdate } from "./use-install-update.tsx";
 
 /** 项目主页（GitHub 仓库）：标签右边的图标按钮用系统浏览器打开。 */
-const repoUrl = "https://github.com/DawnJson/omp-studio";
+const repoUrl = "https://github.com/hbf303/omp-studio";
 
 export function AboutSection() {
   const t = useT();
