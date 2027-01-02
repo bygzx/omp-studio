@@ -75,7 +75,6 @@ mac:
   category: public.app-category.developer-tools
   target:
     - target: dmg
-    - target: zip
   # 菜单栏模板图（文件名带 Template：macOS 按菜单栏明暗自动反色）。
   extraResources:
     - from: resources/trayTemplate.png

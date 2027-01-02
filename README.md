@@ -32,7 +32,7 @@ Prefer to stay in a terminal? [Tern](https://stencil.so/tern), Stencil's own ter
 
 | Windows (x64) | macOS Apple silicon (arm64) | macOS Intel (x64) | Linux (x64) |
 | --- | --- | --- | --- |
-| [`omp-studio-<version>-setup.exe`](https://github.com/hbf303/omp-studio/releases/latest) | [`omp-studio-<version>-AppleSilicon.dmg`](https://github.com/hbf303/omp-studio/releases/latest)<br>[`omp-studio-<version>-AppleSilicon.zip`](https://github.com/hbf303/omp-studio/releases/latest) | [`omp-studio-<version>-intel.dmg`](https://github.com/hbf303/omp-studio/releases/latest)<br>[`omp-studio-<version>-intel.zip`](https://github.com/hbf303/omp-studio/releases/latest) | [`omp-studio-<version>-x86_64.AppImage`](https://github.com/hbf303/omp-studio/releases/latest) |
+| [`omp-studio-<version>-setup.exe`](https://github.com/hbf303/omp-studio/releases/latest) | [`omp-studio-<version>-AppleSilicon.dmg`](https://github.com/hbf303/omp-studio/releases/latest) | [`omp-studio-<version>-intel.dmg`](https://github.com/hbf303/omp-studio/releases/latest) | [`omp-studio-<version>-x86_64.AppImage`](https://github.com/hbf303/omp-studio/releases/latest) |
 
 ### System requirements
 
@@ -118,7 +118,7 @@ npm ci
 npm run dev        # development with hot reload
 npm test           # unit tests (Vitest)
 npm run dist       # Windows NSIS installer, written to release/
-npm run dist:mac   # macOS arm64 dmg and zip, written to release/
+npm run dist:mac   # macOS arm64 dmg, written to release/
 npm run dist:linux # Linux x64 AppImage, written to release/
 ```
 

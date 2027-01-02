@@ -17,7 +17,7 @@ How to write it:
 
 ### Changed
 
-- macOS download filenames now name the chip family directly (`AppleSilicon` for Apple silicon Macs and `intel` for Intel Macs) instead of leaving x64 unsuffixed.
+- macOS download filenames now name the chip family directly (`AppleSilicon` for Apple silicon Macs and `intel` for Intel Macs), and releases ship only the DMG installer without separate zip copies.
 
 ## [0.14.2] - 2027-01-02
 

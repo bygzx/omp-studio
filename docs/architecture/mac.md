@@ -1,6 +1,6 @@
 # macOS 版：打包与分发
 
-出 Apple 芯片（arm64）和 Intel（x64）两种包，不公证、不自动更新。**本仓库没有 Mac 真机**：能在 mac 上验证的只有 GitHub Actions 的 macOS 机器（"CI"一节），其余标"未实测"的是依据 electron-builder 26 的源码和类型文档推的。
+出 Apple 芯片（arm64）和 Intel（x64）两种 `dmg` 安装包（只发 dmg 不发 zip：mac 不做自动更新，zip 没有使用方，所有者定 2027-01-02），不公证、不自动更新。能在 mac 上验证的走仓库所有者本机（arm64）和 GitHub Actions 的 macOS 机器（"CI"一节），其余标"未实测"的是依据 electron-builder 26 的源码和类型文档推的。
 
 ## 打包
 
@@ -12,7 +12,7 @@ npm run dist:mac
 
 `electron-builder.yml` 的 `mac:` 段：
 
-- 目标 `dmg` + `zip`；CI 用 `electron-builder --mac --<arch>` 分别打两种架构。每个架构输出到独立目录 `release/<arch>/`（`-c.directories.output`），`mac.target` 不写死 `arch` 而由 CLI `--arm64` / `--x64` 决定（`electron-builder.yml` 若写死 `arch: arm64`，Intel 的 x64 构建会连带产出混有 Intel koffi 原生库的 arm64 包并用 `--clobber` 覆盖 ARM runner 上传的好包）；再由 `mac.yml` 的「产物文件名标明芯片类型」步骤改名为 `omp-studio-<版本>-AppleSilicon.dmg` / `.zip`（arm64）与 `omp-studio-<版本>-intel.dmg` / `.zip`（x64），产物检查、打包冒烟与上传只看本架构的 `release/<arch>/` 目录（所有者定命名格式，2027-01-02：文件名直接标明芯片避免拿错）；图标 `resources/icon.icns`。
+- 目标只有 `dmg`（`mac.target` 写 `- target: dmg`，`mac.yml` 也传 `--mac dmg`）；CI 用 `electron-builder --mac dmg --<arch>` 分别打两种架构。每个架构输出到独立目录 `release/<arch>/`（`-c.directories.output`），`mac.target` 不写死 `arch` 而由 CLI `--arm64` / `--x64` 决定（`electron-builder.yml` 若写死 `arch: arm64`，Intel 的 x64 构建会连带产出混有 Intel koffi 原生库的 arm64 包并用 `--clobber` 覆盖 ARM runner 上传的好包）；再由 `mac.yml` 的「产物文件名标明芯片类型」步骤改名为 `omp-studio-<版本>-AppleSilicon.dmg`（arm64）与 `omp-studio-<版本>-intel.dmg`（x64），产物检查、打包冒烟与上传只看本架构 `release/<arch>/` 目录里的 `*.dmg`（所有者定命名格式，2027-01-02：文件名直接标明芯片避免拿错）；图标 `resources/icon.icns`。
 - **`files` 只写在顶层，平台下不写**：平台级的 `files` 会整个顶替顶层那份（不是合并），只剩排除规则时 electron-builder 退回 `**/*`，把整个仓库目录（`.env`、本机日志、源码、测试）打进 `app.asar`（0.4.16 出过这个事故，`--win dir` 对照实测确认）。`extraResources` 是合并的。
   - node-pty 预编译件用 `${platform}-${arch}` 宏排除别的平台，每个包只留本平台的。
   - `scripts/check-package.ts` 在 `npm run dist` / `dist:mac` 和三个平台 CI 里读 `app.asar` 文件头：顶层只许 `out`、`package.json`、`node_modules`，node-pty 原生模块和 `@koromix/koffi-<目标>` 原生包都只许本目标平台-架构的那一份，不对就失败。
@@ -33,7 +33,7 @@ node-pty 1.1.0 的 npm 包里 `prebuilds/darwin-*/spawn-helper` 是 `0644`，它
 
 ## 用户怎么打开未公证的包
 
-下载来的 dmg/zip 带隔离属性，Gatekeeper 会拦：
+- 下载来的 dmg 带隔离属性，Gatekeeper 会拦：
 
 ```
 xattr -cr /Applications/omp-studio.app
@@ -43,7 +43,7 @@ xattr -cr /Applications/omp-studio.app
 
 ## CI（`.github/workflows/mac.yml`）
 
-推 `main`、推 `v*` tag 或手动触发时，在矩阵 `macos-26`（arm64）和 `macos-26-intel`（x64）上各自依次跑：检查、全量单测、构建、一条 e2e 冒烟（`tsp.e2e.ts` 的"完整一轮"）、打 ad-hoc 签名的 dmg + zip、检查产物、打包版冒烟，产物保留为构建产物。推 tag 时用 `scripts/publish-release.ts` 把 dmg / zip 传到 GitHub Release（Windows 安装包由本机推 tag 后用同一个脚本传）。公开仓库的 macOS 机器不计费，所以每次推送都跑；同一分支连推时取消旧的（`concurrency`）。
+推 `main`、推 `v*` tag 或手动触发时，在矩阵 `macos-26`（arm64）和 `macos-26-intel`（x64）上各自依次跑：检查、全量单测、构建、一条 e2e 冒烟（`tsp.e2e.ts` 的"完整一轮"）、打 ad-hoc 签名的 dmg、检查产物、打包版冒烟，dmg 保留为构建产物。推 tag（或手动填 `release_version`）时用 `scripts/publish-release.ts` 把 dmg 传到 GitHub Release。公开仓库的 macOS 机器不计费，所以每次推送都跑；同一分支连推时取消旧的（`concurrency`）。
 
 CI 实测确认：
 

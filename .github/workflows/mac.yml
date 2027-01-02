@@ -1,5 +1,5 @@
-# mac 版（Apple 芯片）：在 GitHub 的 macOS 机器上跑单测、一条真正发 prompt 的 e2e，打 ad-hoc 签名的 dmg / zip 作为构建产物。
-# 推版本 tag 时还把 dmg / zip 传到这个版本的 GitHub Release（scripts/publish-release.ts）。
+# mac 版（Apple 芯片和 Intel）：在 GitHub 的 macOS 机器上跑单测、一条真正发 prompt 的 e2e，打 ad-hoc 签名的 dmg 作为构建产物。
+# 推版本 tag 时还把 dmg 传到这个版本的 GitHub Release（scripts/publish-release.ts）。mac 不自动更新（无 latest-mac.yml），只发 dmg 不发 zip（所有者定，2027-01-02）。
 # 没有 Apple Developer 账号：不公证、不写更新源（docs/architecture/mac.md）。
 # 推到 main（只改文档的推送不跑）、推版本 tag 或手动触发时跑（公开仓库用 GitHub 的 macOS 机器不计费）；同一分支连推时只留最新一次。
 name: mac
@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       release_version:
-        description: 非 tag 手动触发时把 dmg / zip 上传到此版本的 Release（留空只构建检查）
+        description: 非 tag 手动触发时把 dmg 上传到此版本的 Release（留空只构建检查）
         required: false
         type: string
   push:
@@ -77,7 +77,7 @@ jobs:
 
       # 输出目录也按 arch 分开（release/arm64、release/x64）：上传和冒烟只看本架构目录，杜绝交叉产物互相覆盖或拿错包冒烟。
       - name: 打包（ad-hoc 签名）
-        run: npx electron-builder --mac --${{ matrix.arch }} --publish never -c.directories.output=release/${{ matrix.arch }}
+        run: npx electron-builder --mac dmg --${{ matrix.arch }} --publish never -c.directories.output=release/${{ matrix.arch }}
 
       # 安装包文件名直接写芯片类型（AppleSilicon / intel）：不带后缀的 dmg 容易被 Intel 或 Apple 芯片用户拿错。
       - name: 产物文件名标明芯片类型
@@ -88,13 +88,12 @@ jobs:
           label="${{ matrix.label }}"
           out_dir="release/${{ matrix.arch }}"
           shopt -s nullglob
-          files=("$out_dir"/*.dmg "$out_dir"/*.zip)
-          if [ "${#files[@]}" -eq 0 ]; then echo "no dmg/zip produced" >&2; exit 1; fi
+          files=("$out_dir"/*.dmg)
+          if [ "${#files[@]}" -eq 0 ]; then echo "no dmg produced" >&2; exit 1; fi
           for f in "${files[@]}"; do
-            ext="${f##*.}"
-            stem="$(basename "$f")"; stem="${stem%.*}"; stem="${stem%-mac}"; stem="${stem%-arm64}"
+            stem="$(basename "$f")"; stem="${stem%.dmg}"; stem="${stem%-arm64}"
             if [ "$stem" != "omp-studio-${ver}" ]; then echo "unexpected artifact name: $f" >&2; exit 1; fi
-            mv "$f" "$out_dir/omp-studio-${ver}-${label}.${ext}"
+            mv "$f" "$out_dir/omp-studio-${ver}-${label}.dmg"
           done
 
       # 包里该有的东西：app.asar 只有 out/、package.json、node_modules/（scripts/check-package.ts），
@@ -124,7 +123,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           INPUT_VERSION: ${{ inputs.release_version }}
-        run: node scripts/publish-release.ts "${INPUT_VERSION:-${GITHUB_REF_NAME#v}}" release/${{ matrix.arch }}/*.dmg release/${{ matrix.arch }}/*.zip
+        run: node scripts/publish-release.ts "${INPUT_VERSION:-${GITHUB_REF_NAME#v}}" release/${{ matrix.arch }}/*.dmg
 
       - uses: actions/upload-artifact@v7
         if: always()
@@ -134,7 +133,6 @@ jobs:
           retention-days: 14
           path: |
             release/${{ matrix.arch }}/*.dmg
-            release/${{ matrix.arch }}/*.zip
 
       - uses: actions/upload-artifact@v7
         if: failure()

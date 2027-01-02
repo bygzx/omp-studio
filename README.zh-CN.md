@@ -47,7 +47,7 @@
 
 | Windows（x64） | macOS Apple 芯片（arm64） | macOS Intel（x64） | Linux（x64） |
 | --- | --- | --- | --- |
-| [`omp-studio-<版本>-setup.exe`](https://github.com/hbf303/omp-studio/releases/latest) | [`omp-studio-<版本>-AppleSilicon.dmg`](https://github.com/hbf303/omp-studio/releases/latest)<br>[`omp-studio-<版本>-AppleSilicon.zip`](https://github.com/hbf303/omp-studio/releases/latest) | [`omp-studio-<版本>-intel.dmg`](https://github.com/hbf303/omp-studio/releases/latest)<br>[`omp-studio-<版本>-intel.zip`](https://github.com/hbf303/omp-studio/releases/latest) | [`omp-studio-<版本>-x86_64.AppImage`](https://github.com/hbf303/omp-studio/releases/latest) |
+| [`omp-studio-<版本>-setup.exe`](https://github.com/hbf303/omp-studio/releases/latest) | [`omp-studio-<版本>-AppleSilicon.dmg`](https://github.com/hbf303/omp-studio/releases/latest) | [`omp-studio-<版本>-intel.dmg`](https://github.com/hbf303/omp-studio/releases/latest) | [`omp-studio-<版本>-x86_64.AppImage`](https://github.com/hbf303/omp-studio/releases/latest) |
 
 ### 系统要求
 
@@ -117,7 +117,7 @@ npm ci
 npm run dev        # 开发，热更新
 npm test           # 单元测试（Vitest）
 npm run dist       # Windows NSIS 安装包，输出到 release/
-npm run dist:mac   # macOS arm64 的 dmg 和 zip，输出到 release/
+npm run dist:mac   # macOS arm64 的 dmg，输出到 release/
 npm run dist:linux # Linux x64 的 AppImage，输出到 release/
 ```
 
